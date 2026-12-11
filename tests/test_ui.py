@@ -276,6 +276,20 @@ def test_tapping_an_item_opens_sheet_without_keyboard(page, case):
     expect(page.locator("#checkCard .mismatch")).to_have_count(0)
 
 
+def test_add_item_opens_sheet_without_keyboard(page, case):
+    scan(page, case)
+    n = page.locator(".item").count()
+    page.get_by_role("button", name="+ Add item").click()
+    sheet = page.locator("#itemSheet")
+    expect(sheet.locator("h3")).to_have_text("New item")
+    assert page.evaluate("document.activeElement.className") == "sheet-grip"  # no keyboard until tapped
+    sheet.locator("input").nth(0).fill("Dessert")
+    sheet.locator("input").nth(1).fill("12")
+    sheet.locator("button.btn.primary").click()
+    expect(page.locator(".item")).to_have_count(n + 1)
+    expect(page.locator(".item").last).to_contain_text("Dessert")
+
+
 def test_swipe_down_dismisses_sheet(page, case):
     scan(page, case)
     page.locator(".item .item-main").first.click()
@@ -325,6 +339,7 @@ def test_edit_subtotal_and_add_fee(page, case):
     page.locator("#addFee").click()
     sheet = page.locator("#itemSheet")
     expect(sheet.locator("h3")).to_have_text("New fee")
+    assert page.evaluate("document.activeElement.className") == "sheet-grip"  # no keyboard until tapped
     sheet.locator("input").nth(0).fill("Kitchen appreciation")
     sheet.locator("input").nth(1).fill("5")
     sheet.locator("button.btn.primary").click()

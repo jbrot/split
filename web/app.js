@@ -592,7 +592,6 @@ function openItemSheet(id, isNew = false) {
     if (isNew && !item.name && !isFinite(num(item.price))) { bill.items = bill.items.filter((i) => i.id !== item.id); save(); render(); }
   };
   showSheet(dlg);
-  if (isNew) nameInput.focus();
 }
 
 function splitByQty(item) {
@@ -664,7 +663,6 @@ function openFeeSheet(id, isNew = false) {
     if (isNew && !fee.name && !isFinite(num(fee.amount))) { bill.fees = bill.fees.filter((f) => f.id !== fee.id); save(); renderResults(); }
   };
   showSheet(dlg);
-  if (isNew) nameInput.focus();
 }
 
 const AMOUNT_FIELDS = {
