@@ -22,12 +22,13 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 function blankBill(people = []) {
   return {
     people, items: [],
-    merchant: "", currency: "", receiptSubtotal: "", receiptTotal: "", receiptTip: "", fees: [],
+    merchant: "", currency: "", receiptSubtotal: "", receiptTotal: "", receiptTip: "", fees: [], subtotalBox: null, totalBox: null,
     paid: "", paidCurrency: "", notes: "",
   };
 }
 
 let bill = Object.assign(blankBill(), store.get(STORE_KEY, {}));
+bill.fees = (bill.fees || []).map((f) => (f.id ? f : { ...f, id: uid() }));
 let recent = store.get(RECENT_KEY, []);
 const save = () => store.set(STORE_KEY, bill);
 
@@ -291,7 +292,7 @@ function itemRow(item) {
       : h("p", { class: "hint" }, "Add people above to assign this item."),
     shareText ? h("div", { class: "item-share" }, shareText) : null);
 
-  return h("div", { class: "item" + (total > 0 ? "" : " unassigned"), "data-id": item.id }, main);
+  return h("div", { class: "item" + (total > 0 ? "" : " unassigned"), "data-id": item.id, "data-key": "item:" + item.id }, main);
 }
 
 // The slice of the receipt photo that an item was read from, with a little padding for context.
@@ -314,88 +315,126 @@ function updateRow(item) {
   const old = document.querySelector(`.item[data-id="${item.id}"]`);
   if (old) old.replaceWith(itemRow(item));
   else renderItems();
-  if (panel.open) layoutPanel();
+  if (itemsPanel.open) itemsPanel.layout();
 }
 
-// ---------- receipt panel ----------
-// Swiping an item left slides the receipt photo over the items list, lined up so that the
-// item's printed line sits where the item's row was, outlined; tap the outline to edit the item.
-const panel = { el: $("#receiptPanel"), wrap: $("#itemsWrap"), open: false, itemId: null, anchorY: null };
+// ---------- receipt panels ----------
+// Swiping a row left (an item, a fee, the subtotal, …) slides the receipt photo over that
+// section, lined up so the row's printed line sits where the row was, outlined; tap the outline
+// to edit. Each section's "Receipt ⇆" button shows the plain receipt.
 
-function boxedItems(imageIdx) {
-  return bill.items.filter((it) => it.box && it.box.image === imageIdx && images[imageIdx]);
+// Everything on the bill that can point at a line of the receipt photo.
+function receiptEntries() {
+  const list = [
+    ...bill.items.map((it) => ({ key: "item:" + it.id, box: it.box, label: it.name || "item", edit: () => openItemSheet(it.id) })),
+    ...bill.fees.map((f) => ({ key: "fee:" + f.id, box: f.box, label: f.name || "fee", edit: () => openFeeSheet(f.id) })),
+    { key: "subtotal", box: bill.subtotalBox, label: "subtotal", edit: () => openAmountSheet("subtotal") },
+    { key: "total", box: bill.totalBox, label: "total", edit: () => openAmountSheet("total") },
+  ];
+  return list.map((e) => ({ ...e, box: e.box && images[e.box.image] ? e.box : null }));
 }
+const entryFor = (key) => receiptEntries().find((e) => e.key === key && e.box);
 
-function layoutPanel(itemId = panel.itemId, anchorY = panel.anchorY) {
-  const item = bill.items.find((i) => i.id === itemId && i.box && images[i.box.image]);
-  const imgIdx = item ? item.box.image : images.findIndex((img, idx) => img && boxedItems(idx).length);
-  const img = images[imgIdx];
-  const boxes = img ? boxedItems(imgIdx).map((it) => it.box) : [];
-  if (!boxes.length) return false;
-  panel.itemId = item?.id ?? null;
-  panel.anchorY = anchorY;
+function createReceiptPanel({ wrap, el, area, kind, closeLabel }) {
+  const P = { open: false, key: null, anchorY: null };
+  const mine = (e) => (kind === "items") === e.key.startsWith("item:");
+  let closeTimer;
 
-  // Fit the receipt column (the span of all detected lines, plus a margin) to the panel's width.
-  let ux0 = Math.min(...boxes.map((b) => b.x0)), ux1 = Math.max(...boxes.map((b) => b.x1));
-  const margin = (ux1 - ux0) * 0.06;
-  ux0 = Math.max(0, ux0 - margin); ux1 = Math.min(1000, ux1 + margin);
-  const W = panel.wrap.clientWidth;
-  const scale = W / (((ux1 - ux0) / 1000) * img.w);
-  const dw = img.w * scale, dh = img.h * scale;
-  const X = (v) => (v / 1000) * dw, Y = (v) => (v / 1000) * dh;
-  const left = -X(ux0);
-  const top = item && anchorY != null
-    ? anchorY - Y((item.box.y0 + item.box.y1) / 2)
-    : 56 - Y(Math.min(...boxes.map((b) => b.y0)));
+  P.available = () => receiptEntries().some((e) => e.box);
 
-  panel.el.replaceChildren(
-    h("img", { src: img.url, alt: "Receipt", draggable: false,
-      style: `width:${dw}px; height:${dh}px; left:${left}px; top:${top}px` }),
-    // Only the swiped item is outlined (tap it to edit); opening from the header shows the plain receipt.
-    item ? h("button", {
-      class: "rmark", "aria-label": `Edit ${item.name || "item"}`,
-      style: `left:${left + X(item.box.x0) - 4}px; top:${top + Y(item.box.y0) - 3}px;`
-        + ` width:${X(item.box.x1 - item.box.x0) + 8}px; height:${Y(item.box.y1 - item.box.y0) + 6}px`,
-      onclick: () => openItemSheet(item.id),
-    }) : "",
-    h("button", { class: "btn small receipt-close", onclick: closePanel }, "‹ Items"));
-  return true;
-}
+  P.layout = (key = P.key, anchorY = P.anchorY) => {
+    const all = receiptEntries().filter((e) => e.box);
+    const entry = key ? all.find((e) => e.key === key) : null;
+    const imgIdx = (entry ?? all.find(mine) ?? all[0])?.box.image;
+    const img = imgIdx != null ? images[imgIdx] : null;
+    if (!img) return false;
+    const onImage = all.filter((e) => e.box.image === imgIdx);
+    P.key = entry ? key : null;
+    P.anchorY = anchorY;
 
-function setPanelX(x, animate) {
-  panel.el.classList.toggle("dragging", !animate);
-  panel.el.style.transform = `translateX(${x}px)`;
-}
+    // Fit the receipt column (the span of every detected line, plus a margin) to the panel's width.
+    let ux0 = Math.min(...onImage.map((e) => e.box.x0)), ux1 = Math.max(...onImage.map((e) => e.box.x1));
+    const margin = (ux1 - ux0) * 0.06;
+    ux0 = Math.max(0, ux0 - margin); ux1 = Math.min(1000, ux1 + margin);
+    const scale = wrap.clientWidth / (((ux1 - ux0) / 1000) * img.w);
+    const dw = img.w * scale, dh = img.h * scale;
+    const X = (v) => (v / 1000) * dw, Y = (v) => (v / 1000) * dh;
+    const left = -X(ux0);
+    const firstOfMine = onImage.filter(mine).length ? onImage.filter(mine) : onImage;
+    const top = entry && anchorY != null
+      ? anchorY - Y((entry.box.y0 + entry.box.y1) / 2)
+      : 56 - Y(Math.min(...firstOfMine.map((e) => e.box.y0)));
 
-function showPanel() {
-  panel.el.hidden = false;
-  panel.wrap.classList.add("open");
-}
+    el.replaceChildren(
+      h("img", { src: img.url, alt: "Receipt", draggable: false,
+        style: `width:${dw}px; height:${dh}px; left:${left}px; top:${top}px` }),
+      // Only the swiped row's line is outlined (tap it to edit); the header button shows the plain receipt.
+      entry ? h("button", {
+        class: "rmark", "aria-label": `Edit ${entry.label}`,
+        style: `left:${left + X(entry.box.x0) - 4}px; top:${top + Y(entry.box.y0) - 3}px;`
+          + ` width:${X(entry.box.x1 - entry.box.x0) + 8}px; height:${Y(entry.box.y1 - entry.box.y0) + 6}px`,
+        onclick: entry.edit,
+      }) : "",
+      h("button", { class: "btn small receipt-close", onclick: () => P.close() }, closeLabel));
+    return true;
+  };
 
-function openPanel(itemId = null, anchorY = null) {
-  if (!layoutPanel(itemId, anchorY)) return;
-  if (!panel.open && panel.el.hidden) {
-    showPanel();
-    setPanelX(panel.wrap.clientWidth, false);
-    panel.el.getBoundingClientRect(); // commit the off-screen start position so the slide animates
-  }
-  panel.open = true;
-  setPanelX(0, true);
-}
+  P.setX = (x, animate) => {
+    el.classList.toggle("dragging", !animate);
+    el.style.transform = `translateX(${x}px)`;
+  };
+  P.show = () => {
+    clearTimeout(closeTimer);
+    el.hidden = false;
+    wrap.classList.add("open");
+  };
+  P.openAt = (key = null, anchorY = null) => {
+    if (!P.layout(key, anchorY)) return;
+    if (!P.open && el.hidden) {
+      P.show();
+      P.setX(wrap.clientWidth, false);
+      el.getBoundingClientRect(); // commit the off-screen start position so the slide animates
+    }
+    P.open = true;
+    P.setX(0, true);
+  };
+  P.close = () => {
+    P.open = false;
+    P.setX(wrap.clientWidth, true);
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => { if (!P.open) P.hideNow(); }, 280);
+  };
+  P.hideNow = () => {
+    P.open = false;
+    el.hidden = true;
+    wrap.classList.remove("open");
+    el.replaceChildren();
+  };
+  P.toggle = () => (P.open ? P.close() : P.openAt());
 
-let closeTimer;
-function closePanel() {
-  panel.open = false;
-  setPanelX(panel.wrap.clientWidth, true);
-  clearTimeout(closeTimer);
-  closeTimer = setTimeout(() => { if (!panel.open) hidePanelNow(); }, 280);
-}
-
-function hidePanelNow() {
-  panel.open = false;
-  panel.el.hidden = true;
-  panel.wrap.classList.remove("open");
-  panel.el.replaceChildren();
+  trackHorizontalDrag(area, {
+    dir: -1,
+    canStart: (e) => {
+      const row = e.target.closest("[data-key]");
+      return !P.open && !!(row && entryFor(row.dataset.key));
+    },
+    onStart: (e) => {
+      const row = e.target.closest("[data-key]");
+      const r = row.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+      P.layout(row.dataset.key, r.top + r.height / 2 - w.top);
+      P.show();
+    },
+    onMove: (dx) => P.setX(Math.max(0, wrap.clientWidth + dx), false),
+    onEnd: (dx) => (dx < -wrap.clientWidth * 0.2 ? P.openAt(P.key, P.anchorY) : P.close()),
+  });
+  trackHorizontalDrag(el, {
+    dir: 1,
+    canStart: () => P.open,
+    onStart: () => {},
+    onMove: (dx) => P.setX(Math.max(0, dx), false),
+    onEnd: (dx) => (dx > wrap.clientWidth * 0.2 ? P.close() : P.openAt(P.key, P.anchorY)),
+  });
+  return P;
 }
 
 // A drag that ends over a button shouldn't also click it.
@@ -410,7 +449,7 @@ function trackHorizontalDrag(target, { dir, canStart, onStart, onMove, onEnd }) 
   let st = null;
   target.addEventListener("pointerdown", (e) => {
     if (e.button > 0 || !canStart(e)) return;
-    st = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false, ctx: null, e };
+    st = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false, e };
   });
   target.addEventListener("pointermove", (e) => {
     if (!st || e.pointerId !== st.id) return;
@@ -419,51 +458,30 @@ function trackHorizontalDrag(target, { dir, canStart, onStart, onMove, onEnd }) 
       if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { st = null; return; } // vertical scroll
       if (dx * dir < 10 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
       st.dragging = true;
-      st.ctx = onStart(st.e);
+      onStart(st.e);
       try { target.setPointerCapture(e.pointerId); } catch {}
     }
-    onMove(dx, st.ctx);
+    onMove(dx);
   });
   const end = (e) => {
     if (!st || e.pointerId !== st.id) return;
     const s = st; st = null;
     if (!s.dragging) return;
     swallowNextClick();
-    onEnd(e.type === "pointercancel" ? 0 : e.clientX - s.x, s.ctx);
+    onEnd(e.type === "pointercancel" ? 0 : e.clientX - s.x);
   };
   target.addEventListener("pointerup", end);
   target.addEventListener("pointercancel", end);
 }
 
-trackHorizontalDrag($("#itemsArea"), {
-  dir: -1,
-  canStart: (e) => {
-    if (panel.open) return false;
-    const row = e.target.closest(".item");
-    const item = row && bill.items.find((i) => i.id === row.dataset.id);
-    return !!(item?.box && images[item.box.image]);
-  },
-  onStart: (e) => {
-    const row = e.target.closest(".item");
-    const r = row.getBoundingClientRect(), w = panel.wrap.getBoundingClientRect();
-    layoutPanel(row.dataset.id, r.top + r.height / 2 - w.top);
-    showPanel();
-    clearTimeout(closeTimer);
-  },
-  onMove: (dx) => setPanelX(Math.max(0, panel.wrap.clientWidth + dx), false),
-  onEnd: (dx) => (dx < -panel.wrap.clientWidth * 0.2 ? openPanel(panel.itemId, panel.anchorY) : closePanel()),
-});
+const itemsPanel = createReceiptPanel({
+  wrap: $("#itemsWrap"), el: $("#itemsPanel"), area: $("#itemsArea"), kind: "items", closeLabel: "‹ Items" });
+const billPanel = createReceiptPanel({
+  wrap: $("#billWrap"), el: $("#billPanel"), area: $("#billArea"), kind: "bill", closeLabel: "‹ Bill" });
+const panels = [itemsPanel, billPanel];
 
-trackHorizontalDrag(panel.el, {
-  dir: 1,
-  canStart: () => panel.open,
-  onStart: () => {},
-  onMove: (dx) => setPanelX(Math.max(0, dx), false),
-  onEnd: (dx) => (dx > panel.wrap.clientWidth * 0.2 ? closePanel() : openPanel(panel.itemId, panel.anchorY)),
-});
-
-window.addEventListener("keydown", (e) => { if (e.key === "Escape" && panel.open) closePanel(); });
-window.addEventListener("resize", () => { if (panel.open) layoutPanel(); });
+window.addEventListener("keydown", (e) => { if (e.key === "Escape") panels.forEach((P) => P.open && P.close()); });
+window.addEventListener("resize", () => panels.forEach((P) => P.open && P.layout()));
 
 function renderItems() {
   const area = $("#itemsArea");
@@ -487,9 +505,8 @@ function renderItems() {
         ? h("button", { class: "btn", onclick: splitRestEvenly }, "Split rest evenly")
         : null));
   $("#itemsCount").replaceChildren(`${bill.items.length} item${bill.items.length > 1 ? "s" : ""}`,
-    hasCrops ? h("button", { class: "btn small ghost", style: "margin-left:6px",
-      onclick: () => (panel.open ? closePanel() : openPanel()) }, "Receipt ⇆") : "");
-  if (panel.open && !layoutPanel()) hidePanelNow();
+    hasCrops ? h("button", { class: "btn small ghost", style: "margin-left:6px", onclick: itemsPanel.toggle }, "Receipt ⇆") : "");
+  if (itemsPanel.open && !itemsPanel.layout()) itemsPanel.hideNow();
 }
 
 function splitRestEvenly() {
@@ -562,6 +579,7 @@ function openItemSheet(id, isNew = false) {
         shareRows) : null,
       h("div", { class: "sheet-actions" },
         canSplitQty ? h("button", { type: "button", class: "btn", onclick: () => { splitByQty(item); dlg.close(); } }, `Split into ${qty} rows`) : null,
+        isNew ? null : h("button", { type: "button", class: "btn", onclick: () => { moveItemToFees(item); dlg.close(); } }, "Move to fees"),
         h("button", { type: "button", class: "btn danger", onclick: () => {
           bill.items = bill.items.filter((i) => i.id !== item.id); save(); render(); dlg.close();
         } }, "Delete")),
@@ -590,6 +608,83 @@ function splitByQty(item) {
   save(); render();
 }
 
+// ---------- fees & receipt amounts ----------
+function moveItemToFees(item) {
+  bill.items = bill.items.filter((i) => i.id !== item.id);
+  bill.fees.push({ id: uid(), name: item.name, amount: item.price, box: item.box ?? null });
+  save(); render();
+  toast(`Moved "${item.name || "item"}" to fees`);
+}
+
+function moveFeeToItems(fee) {
+  bill.fees = bill.fees.filter((f) => f.id !== fee.id);
+  bill.items.push({ id: uid(), name: fee.name, qty: 1, price: fee.amount, shares: {}, box: fee.box ?? null });
+  save(); render();
+  toast(`Moved "${fee.name || "fee"}" to items`);
+}
+
+function addFee() {
+  const fee = { id: uid(), name: "", amount: "", box: null };
+  bill.fees.push(fee);
+  save(); renderResults();
+  openFeeSheet(fee.id, true);
+}
+
+function sheetShell(title, ...body) {
+  return [
+    h("div", { class: "sheet-grip", tabIndex: -1, autofocus: true }),
+    h("form", { method: "dialog", class: "sheet-body" }, h("h3", {}, title), ...body,
+      h("button", { class: "btn primary", value: "done" }, "Done")),
+  ];
+}
+
+function openFeeSheet(id, isNew = false) {
+  const dlg = $("#itemSheet");
+  const fee = bill.fees.find((f) => f.id === id);
+  if (!fee) return;
+  const commit = () => { save(); renderResults(); };
+  const nameInput = h("input", { class: "field", value: fee.name, placeholder: "e.g. Service charge", enterkeyhint: "next",
+    oninput: (e) => { fee.name = e.target.value; commit(); },
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); amountInput.focus(); } } });
+  const amountInput = h("input", { class: "field", value: fee.amount === "" ? "" : String(fee.amount), placeholder: "0.00",
+    inputmode: "decimal", enterkeyhint: "done", oninput: (e) => { fee.amount = e.target.value; commit(); } });
+  dlg.replaceChildren(...sheetShell(isNew ? "New fee" : "Edit fee",
+    cropEl(fee.box),
+    h("p", { class: "hint" }, "Fees are part of the subtotal and get spread proportionally, like tax. If someone ordered this, move it to items."),
+    h("div", { class: "fieldset" }, h("label", {}, "Name"), nameInput),
+    h("div", { class: "fieldset" }, h("label", {}, "Amount"), amountInput),
+    h("div", { class: "sheet-actions" },
+      isNew ? null : h("button", { type: "button", class: "btn", onclick: () => { moveFeeToItems(fee); dlg.close(); } }, "Move to items"),
+      h("button", { type: "button", class: "btn danger", onclick: () => {
+        bill.fees = bill.fees.filter((f) => f.id !== fee.id); save(); render(); dlg.close();
+      } }, "Delete"))));
+  dlg.onclose = () => {
+    if (isNew && !fee.name && !isFinite(num(fee.amount))) { bill.fees = bill.fees.filter((f) => f.id !== fee.id); save(); renderResults(); }
+  };
+  showSheet(dlg);
+  if (isNew) nameInput.focus();
+}
+
+const AMOUNT_FIELDS = {
+  subtotal: { title: "Receipt subtotal", field: "receiptSubtotal", box: "subtotalBox",
+    hint: "Items plus fees should add up to this." },
+  total: { title: "Receipt total", field: "receiptTotal", box: "totalBox",
+    hint: "The total printed on the receipt. It's used as the amount paid until you enter what you actually paid." },
+};
+
+function openAmountSheet(which) {
+  const dlg = $("#itemSheet");
+  const f = AMOUNT_FIELDS[which];
+  const input = h("input", { class: "field", value: bill[f.field] ?? "", placeholder: "0.00", inputmode: "decimal",
+    enterkeyhint: "done", oninput: (e) => { bill[f.field] = e.target.value; save(); renderResults(); } });
+  dlg.replaceChildren(...sheetShell(f.title,
+    cropEl(bill[f.box]),
+    h("p", { class: "hint" }, f.hint),
+    h("div", { class: "fieldset" }, h("label", {}, "Amount"), input)));
+  dlg.onclose = null;
+  showSheet(dlg);
+}
+
 // ---------- results ----------
 function renderResults() {
   const r = compute();
@@ -601,27 +696,32 @@ function renderResults() {
   const feesSum = fees.reduce((a, f) => a + (num(f.amount) || 0), 0);
   const diff = isFinite(subtotal) ? r.itemsSum + feesSum - subtotal : NaN;
   const matches = isFinite(diff) && Math.abs(diff) < 0.005;
-  const subInput = h("input", { class: "field inline-num", inputmode: "decimal", value: bill.receiptSubtotal ?? "", placeholder: "—",
-    "aria-label": "Receipt subtotal",
-    onchange: (e) => { bill.receiptSubtotal = e.target.value; save(); renderResults(); } });
+  const receiptTotal = num(bill.receiptTotal);
+  // Rows that came from the receipt can be tapped to edit and swiped to see them on the receipt.
+  const editRow = (key, label, value, onclick) => h("button", { class: "row edit", "data-key": key, onclick },
+    h("span", { class: "label" }, label),
+    h("span", { class: "val" + (isFinite(value) ? "" : " empty") }, isFinite(value) ? fmt(value, rc) : "Add"));
   $("#checkCard").replaceChildren(...[
     h("div", { class: "row" }, h("span", { class: "label" }, "Items total"), h("span", { class: "val" }, fmt(r.itemsSum, rc))),
-    ...fees.map((f) => h("div", { class: "row" },
-      h("span", { class: "label" }, `+ ${f.name}`),
-      h("span", { class: "val" }, fmt(num(f.amount), rc)))),
-    h("div", { class: "row" }, h("span", { class: "label" }, "Receipt subtotal"), subInput),
+    ...fees.map((f) => editRow("fee:" + f.id, `+ ${f.name || "Fee"}`, num(f.amount), () => openFeeSheet(f.id))),
+    editRow("subtotal", "Receipt subtotal", subtotal, () => openAmountSheet("subtotal")),
     isFinite(diff) ? h("div", { class: "row" },
       h("span", { class: "label" }, "Check"),
       h("span", { class: "val " + (matches ? "status-ok" : "status-warn") }, matches ? "✓ Matches" : `Off by ${fmt(diff, rc)}`)) : null,
     fees.length ? h("p", { class: "hint", style: "margin:6px 0 0" },
       `${fees.length > 1 ? "Fees are" : "This fee is"} spread proportionally through the multiplier, like tax.`) : null,
+    editRow("total", "Receipt total", receiptTotal, () => openAmountSheet("total")),
     r.unassigned !== 0 || r.unassignedCount ? h("div", { class: "row" },
       h("span", { class: "label" }, `Unassigned (${r.unassignedCount})`),
       h("span", { class: "val status-warn" }, fmt(r.unassigned, rc))) : null,
     isFinite(r.ratio) ? h("div", { class: "row" },
       h("span", { class: "label" }, "Multiplier (tax, tip, fees, FX)"),
       h("span", { class: "val" }, `×${r.ratio.toFixed(4)}`)) : null,
+    h("div", { class: "card-foot" }, h("button", { class: "btn small ghost", onclick: addFee }, "+ Add fee")),
   ].filter(Boolean));
+  $("#billAside").replaceChildren(billPanel.available()
+    ? h("button", { class: "btn small ghost", onclick: billPanel.toggle }, "Receipt ⇆") : "");
+  if (billPanel.open && !billPanel.layout()) billPanel.hideNow();
 
   // paid hint + tip shortcuts
   const paidEl = $("#paid");
@@ -631,7 +731,7 @@ function renderResults() {
       ? `Receipt in ${bill.currency.toUpperCase()}, paid in ${bill.paidCurrency.toUpperCase()} — the multiplier handles conversion.`
       : "Include tax, tip, and fees: whatever actually left your account.")
     : `Using the ${r.paidSource}. Enter what you actually paid (with tip), in any currency.`;
-  const total = num(bill.receiptTotal);
+  const total = receiptTotal;
   const base = isFinite(subtotal) ? subtotal : r.itemsSum;
   const sameCur = !bill.paidCurrency || !bill.currency || bill.paidCurrency.toUpperCase() === bill.currency.toUpperCase();
   const hasTip = isFinite(num(bill.receiptTip)) && num(bill.receiptTip) > 0;
@@ -784,7 +884,9 @@ function applyScan(data, parts) {
   }));
   bill.merchant = data.merchant || "";
   bill.currency = validCurrency(data.currency) || "";
-  bill.fees = (data.fees || []).map((f) => ({ name: f.name || "Fee", amount: round(f.amount) }));
+  bill.fees = (data.fees || []).map((f) => ({ id: uid(), name: f.name || "Fee", amount: round(f.amount), box: validBox(f.box) }));
+  bill.subtotalBox = validBox(data.subtotal_box);
+  bill.totalBox = validBox(data.total_box);
   bill.receiptSubtotal = data.subtotal != null ? String(round(data.subtotal)) : "";
   bill.receiptTip = data.tip != null ? String(round(data.tip)) : "";
   bill.receiptTotal = data.total != null ? String(round(data.total)) : "";
@@ -830,7 +932,7 @@ $("#newBill").addEventListener("click", () => {
   if ((bill.items.length || bill.people.length) && !confirm("Start a new receipt? This clears people, items, and totals.")) return;
   bill = blankBill();
   setImages([]);
-  hidePanelNow();
+  panels.forEach((P) => P.hideNow());
   $("#paid").value = ""; $("#paidCur").value = "";
   save(); render(); window.scrollTo({ top: 0, behavior: "smooth" });
 });

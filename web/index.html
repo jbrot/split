@@ -150,10 +150,11 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix
   border: 1px solid var(--line); border-left: 4px solid var(--line); overflow: hidden;
 }
 .pane { padding: 10px 12px 12px; }
-.items { touch-action: pan-y; } /* horizontal drags are ours (swipe to receipt) */
-/* The receipt panel slides over the items list, edge to edge. */
-.items-wrap { position: relative; overflow: hidden; margin: 0 -16px; padding: 0 16px; }
-.items-wrap.open { min-height: 75vh; }
+/* A receipt panel slides over its section (items or bill), edge to edge. Horizontal drags in the
+   section are ours (swipe to receipt); vertical ones still scroll the page. */
+.panel-wrap { position: relative; overflow: hidden; margin: 0 -16px; padding: 0 16px; }
+.panel-wrap.open { min-height: 75vh; }
+#itemsArea .items, #billArea { touch-action: pan-y; }
 .receipt-panel {
   position: absolute; inset: 0; z-index: 2; overflow: hidden; background: #262624;
   transform: translateX(100%); transition: transform .25s cubic-bezier(.2,.8,.2,1);
@@ -204,9 +205,13 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix
 .row + .row { border-top: 1px solid var(--line); }
 .row .label { color: var(--muted); font-size: 15px; }
 .row .val { font-variant-numeric: tabular-nums; font-weight: 600; }
+button.row { width: 100%; border: 0; background: transparent; padding: 0; text-align: left; font: inherit; color: inherit; }
+.row.edit .val::after { content: "›"; margin-left: 8px; color: var(--muted); font-weight: 400; }
+.row.edit .val.empty { color: var(--accent); }
+.card-foot { margin-top: 6px; display: flex; justify-content: flex-start; }
+.card-foot .btn { margin-left: -12px; color: var(--accent); }
 .status-ok { color: var(--ok); }
 .status-warn { color: var(--warn); }
-input.inline-num { width: 120px; text-align: right; height: 40px; }
 .paid-box { display: grid; gap: 8px; }
 .paid-box label { font-weight: 600; }
 .paid-input { display: flex; gap: 8px; }
@@ -317,23 +322,28 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
 
   <section>
     <div class="section-head"><h2>Items</h2><span class="aside" id="itemsCount"></span></div>
-    <div class="items-wrap" id="itemsWrap">
+    <div class="panel-wrap" id="itemsWrap">
       <div id="itemsArea"></div>
-      <div class="receipt-panel" id="receiptPanel" hidden></div>
+      <div class="receipt-panel" id="itemsPanel" hidden></div>
     </div>
   </section>
 
   <section id="bill">
-    <div class="section-head"><h2>Bill</h2></div>
-    <div class="card" id="checkCard"></div>
-    <div class="card paid-box" style="margin-top:8px">
-      <label for="paid">Amount actually paid</label>
-      <div class="paid-input">
-        <input class="field amount" id="paid" inputmode="decimal" placeholder="0.00" autocomplete="off">
-        <input class="field cur" id="paidCur" maxlength="3" placeholder="CUR" autocomplete="off" aria-label="Paid currency" autocapitalize="characters">
+    <div class="section-head"><h2>Bill</h2><span class="aside" id="billAside"></span></div>
+    <div class="panel-wrap" id="billWrap">
+      <div id="billArea">
+        <div class="card" id="checkCard"></div>
+        <div class="card paid-box" style="margin-top:8px">
+          <label for="paid">Amount actually paid</label>
+          <div class="paid-input">
+            <input class="field amount" id="paid" inputmode="decimal" placeholder="0.00" autocomplete="off">
+            <input class="field cur" id="paidCur" maxlength="3" placeholder="CUR" autocomplete="off" aria-label="Paid currency" autocapitalize="characters">
+          </div>
+          <p class="hint" id="paidHint"></p>
+          <div class="tips" id="tips"></div>
+        </div>
       </div>
-      <p class="hint" id="paidHint"></p>
-      <div class="tips" id="tips"></div>
+      <div class="receipt-panel" id="billPanel" hidden></div>
     </div>
   </section>
 

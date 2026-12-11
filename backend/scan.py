@@ -19,6 +19,29 @@ IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 
 log = logging.getLogger("split.scan")
 
+# Where a line is printed on the photo, so the app can show it next to the parsed value.
+BOX = {
+    "anyOf": [
+        {
+            "type": "object",
+            "description": (
+                "Tight bounding box around the line's text and its amount, as integers from 0 to 1000 "
+                "relative to the image's width (x) and height (y). Origin is the top-left corner."
+            ),
+            "properties": {
+                "image": {"type": "integer", "description": "0-based index of the image."},
+                "x0": {"type": "integer"},
+                "y0": {"type": "integer"},
+                "x1": {"type": "integer"},
+                "y1": {"type": "integer"},
+            },
+            "required": ["image", "x0", "y0", "x1", "y1"],
+            "additionalProperties": False,
+        },
+        {"type": "null"},
+    ]
+}
+
 RECEIPT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -38,28 +61,7 @@ RECEIPT_SCHEMA = {
                         "type": "number",
                         "description": "Line total for this row (quantity x unit price, after any per-item discount).",
                     },
-                    "box": {
-                        "anyOf": [
-                            {
-                                "type": "object",
-                                "description": (
-                                    "Where this line is printed: the tight bounding box around the item's text "
-                                    "and its price, as integers from 0 to 1000 relative to the image's width (x) "
-                                    "and height (y). Origin is the top-left corner."
-                                ),
-                                "properties": {
-                                    "image": {"type": "integer", "description": "0-based index of the image."},
-                                    "x0": {"type": "integer"},
-                                    "y0": {"type": "integer"},
-                                    "x1": {"type": "integer"},
-                                    "y1": {"type": "integer"},
-                                },
-                                "required": ["image", "x0", "y0", "x1", "y1"],
-                                "additionalProperties": False,
-                            },
-                            {"type": "null"},
-                        ]
-                    },
+                    "box": BOX,
                 },
                 "required": ["name", "quantity", "price", "box"],
                 "additionalProperties": False,
@@ -73,8 +75,8 @@ RECEIPT_SCHEMA = {
             ),
             "items": {
                 "type": "object",
-                "properties": {"name": {"type": "string"}, "amount": {"type": "number"}},
-                "required": ["name", "amount"],
+                "properties": {"name": {"type": "string"}, "amount": {"type": "number"}, "box": BOX},
+                "required": ["name", "amount", "box"],
                 "additionalProperties": False,
             },
         },
@@ -82,24 +84,28 @@ RECEIPT_SCHEMA = {
         "tax": {"type": ["number", "null"]},
         "tip": {"type": ["number", "null"]},
         "total": {"type": ["number", "null"]},
+        "subtotal_box": BOX,
+        "total_box": BOX,
         "notes": {
             "type": "string",
             "description": "Anything the user should double-check (illegible rows, sums that don't match). Empty if none.",
         },
     },
-    "required": ["merchant", "currency", "items", "fees", "subtotal", "tax", "tip", "total", "notes"],
+    "required": [
+        "merchant", "currency", "items", "fees", "subtotal", "tax", "tip", "total", "subtotal_box", "total_box", "notes",
+    ],
     "additionalProperties": False,
 }
 
 PROMPT = """Extract the purchased line items from this receipt. If there are several images, they are parts of the same receipt; don't double-count overlapping rows. The photo may show more than one copy of the same bill (e.g. an itemized check next to a signed card slip); read it once.
 
-- One entry per printed line item. Keep the item name as printed, in a short readable form (expand obvious abbreviations only if certain).
+- One entry per printed line item. Keep the item name as printed, in a short readable form with normal capitalization rather than ALL CAPS (expand obvious abbreviations only if certain).
 - `price` is the line total for the row, not the unit price. Use negative prices for discounts/comps listed above the subtotal.
 - Do NOT include subtotal, tax, tip, or totals as items; put them in their own fields (null if absent).
 - Percentage surcharges, service charges, and fees (anything that isn't something a person ordered) go in `fees`, not `items`, even when they're listed among the items above the subtotal.
 - `tip` and `total`: if any copy shows a tip and a final total (printed or handwritten), use those; otherwise `total` is the amount due as printed.
 - Fold modifiers printed beneath an item with their own price (e.g. "+ avocado 2.00") into the parent item's price.
-- `box` locates the item on the copy you read it from, covering the name through the price (include continuation lines if the name or price wraps). Use null for files that aren't images.
+- `box` locates the item on the copy you read it from, covering the name through the price (include continuation lines if the name or price wraps). Locate each fee, the subtotal (`subtotal_box`) and the total (`total_box`, the line whose amount you used, on whichever copy that is) the same way. Use null for files that aren't images or values that aren't printed.
 - Check that items plus fees sum to the printed subtotal. If they don't, re-read the receipt; if it still doesn't match, explain briefly in `notes`."""
 
 
