@@ -501,16 +501,11 @@ function renderItems() {
     $("#itemsCount").textContent = "";
     return;
   }
-  const { unassignedCount } = compute();
   const hasCrops = bill.items.some((it) => it.box && images[it.box.image]);
   area.replaceChildren(
     hasCrops ? h("p", { class: "hint", style: "margin:0 0 8px" }, "Swipe an item left to see it on the receipt.") : "",
     h("div", { class: "items" + (bill.people.length >= 4 ? " compact" : "") }, bill.items.map(itemRow)),
-    h("div", { class: "list-actions" },
-      h("button", { class: "btn", onclick: addItem }, "+ Add item"),
-      unassignedCount && bill.people.length
-        ? h("button", { class: "btn", onclick: splitRestEvenly }, "Split rest evenly")
-        : null));
+    h("div", { class: "list-actions" }, h("button", { class: "btn", onclick: addItem }, "+ Add item")));
   $("#itemsCount").replaceChildren(`${bill.items.length} item${bill.items.length > 1 ? "s" : ""}`,
     hasCrops ? h("button", { class: "btn small ghost", style: "margin-left:6px", onclick: itemsPanel.toggle }, "Receipt ⇆") : "");
   if (itemsPanel.open && !itemsPanel.layout()) itemsPanel.hideNow();
@@ -712,9 +707,9 @@ function renderResults() {
     h("div", { class: "row" }, h("span", { class: "label" }, "Items total"), h("span", { class: "val" }, fmt(r.itemsSum, rc))),
     ...fees.map((f) => editRow("fee:" + f.id, `+ ${f.name || "Fee"}`, num(f.amount), () => openFeeSheet(f.id))),
     editRow("subtotal", "Receipt subtotal", subtotal, () => openAmountSheet("subtotal")),
-    isFinite(diff) ? h("div", { class: "row" },
-      h("span", { class: "label" }, "Check"),
-      h("span", { class: "val " + (matches ? "status-ok" : "status-warn") }, matches ? "✓ Matches" : `Off by ${fmt(diff, rc)}`)) : null,
+    isFinite(diff) && !matches ? h("p", { class: "hint status-warn mismatch" },
+      `Items and fees add up to ${fmt(r.itemsSum + feesSum, rc)}, ${fmt(Math.abs(diff), rc)} `
+      + `${diff < 0 ? "less" : "more"} than the subtotal. Look for a missed or misread line.`) : null,
     fees.length ? h("p", { class: "hint", style: "margin:6px 0 0" },
       `${fees.length > 1 ? "Fees are" : "This fee is"} spread proportionally through the multiplier, like tax.`) : null,
     editRow("total", "Receipt total", receiptTotal, () => openAmountSheet("total")),
@@ -724,7 +719,6 @@ function renderResults() {
     isFinite(r.ratio) ? h("div", { class: "row" },
       h("span", { class: "label" }, "Multiplier (tax, tip, fees, FX)"),
       h("span", { class: "val" }, `×${r.ratio.toFixed(4)}`)) : null,
-    h("div", { class: "card-foot" }, h("button", { class: "btn small ghost", onclick: addFee }, "+ Add fee")),
   ].filter(Boolean));
   $("#billAside").replaceChildren(billPanel.available()
     ? h("button", { class: "btn small ghost", onclick: billPanel.toggle }, "Receipt ⇆") : "");
@@ -767,9 +761,10 @@ function renderResults() {
 
   // bottom bar
   const assignedOwed = Object.values(r.owed).reduce((a, b) => a + b, 0);
+  $("#barSplit").hidden = !(r.unassignedCount && bill.people.length);
   $("#barStatus").replaceChildren(
     !bill.items.length ? h("span", {}, "No items yet")
-      : r.unassignedCount ? h("span", { class: "status-warn" }, h("b", {}, fmt(r.unassigned, rc)), `${r.unassignedCount} item${r.unassignedCount > 1 ? "s" : ""} unassigned`)
+      : r.unassignedCount ? h("span", { class: "status-warn" }, h("b", {}, fmt(r.unassigned, rc)), `${r.unassignedCount} unassigned`)
         : h("span", { class: "status-ok" }, h("b", {}, fmt(assignedOwed, pc)), "All items assigned ✓"));
 
   $("#title").textContent = bill.merchant || "Split";
@@ -945,6 +940,8 @@ $("#newBill").addEventListener("click", () => {
 });
 $("#paid").addEventListener("input", (e) => { bill.paid = e.target.value; save(); renderResults(); });
 $("#paidCur").addEventListener("input", (e) => { bill.paidCurrency = e.target.value.toUpperCase(); save(); renderResults(); });
+$("#barSplit").addEventListener("click", splitRestEvenly);
+$("#addFee").addEventListener("click", addFee);
 $("#barBtn").addEventListener("click", () => $("#results").scrollIntoView({ behavior: "smooth" }));
 
 // ---------- bottom sheets ----------

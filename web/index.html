@@ -210,8 +210,7 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix
 button.row { width: 100%; border: 0; background: transparent; padding: 0; text-align: left; font: inherit; color: inherit; }
 .row.edit .val::after { content: "›"; margin-left: 8px; color: var(--muted); font-weight: 400; }
 .row.edit .val.empty { color: var(--accent); }
-.card-foot { margin-top: 6px; display: flex; justify-content: flex-start; }
-.card-foot .btn { margin-left: -12px; color: var(--accent); }
+.mismatch { margin: 2px 0 8px; }
 .status-ok { color: var(--ok); }
 .status-warn { color: var(--warn); }
 .paid-box { display: grid; gap: 8px; }
@@ -242,9 +241,14 @@ button.row { width: 100%; border: 0; background: transparent; padding: 0; text-a
   background: var(--surface); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
-.bottombar .wrap { display: flex; align-items: center; gap: 12px; height: 68px; }
+.bottombar .wrap { display: flex; align-items: center; gap: 10px; height: 68px; }
 .bottombar .status { flex: 1; min-width: 0; font-size: 14px; line-height: 1.25; }
 .bottombar .status b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+.bottombar .btn { padding: 0 12px; white-space: nowrap; font-size: 15px; }
+.bottombar #barSplit { padding: 0 10px; font-size: 14px; gap: .3em; }
+.bottombar .status span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+@media (max-width: 359px) { .bottombar .wrap { gap: 8px; } .bottombar .wide-only { display: none; } }
+.bottombar .btn[hidden] { display: none; }
 
 /* Sheet (dialog) */
 dialog.sheet {
@@ -335,7 +339,8 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
     <div class="panel-wrap" id="billWrap">
       <div id="billArea">
         <div class="card" id="checkCard"></div>
-        <div class="card paid-box" style="margin-top:8px">
+        <div class="list-actions"><button class="btn" id="addFee">+ Add fee</button></div>
+        <div class="card paid-box" style="margin-top:10px">
           <label for="paid">Amount actually paid</label>
           <div class="paid-input">
             <input class="field amount" id="paid" inputmode="decimal" placeholder="0.00" autocomplete="off">
@@ -358,6 +363,7 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
 <div class="bottombar">
   <div class="wrap">
     <div class="status" id="barStatus"></div>
+    <button class="btn" id="barSplit" hidden>Split rest<span class="wide-only"> evenly</span></button>
     <button class="btn primary" id="barBtn">Totals</button>
   </div>
 </div>

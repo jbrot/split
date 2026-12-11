@@ -123,7 +123,7 @@ def test_scan_fills_items_and_bill(page, server, case):
         assert money(row.locator(".val").inner_text()) == pytest.approx(fee["amount"])
     assert money(card.locator('[data-key="subtotal"] .val').inner_text()) == pytest.approx(exp["subtotal"])
     assert money(card.locator('[data-key="total"] .val').inner_text()) == pytest.approx(exp["total"])
-    expect(card).to_contain_text("✓ Matches")
+    expect(card.locator(".mismatch")).to_have_count(0)  # items + fees match the subtotal
 
     # Nothing entered yet, so the amount paid defaults to the receipt total.
     assert money(page.get_attribute("#paid", "placeholder")) == pytest.approx(exp["total"])
@@ -177,6 +177,18 @@ def test_split_math(page, case):
         got[summary.locator(".who b").inner_text()] = money(summary.locator(".amt").inner_text())
     assert got == pytest.approx(want, abs=0.001)
     assert sum(got.values()) == pytest.approx(paid, abs=0.001)
+
+
+def test_split_rest_evenly_from_bottom_bar(page, case):
+    scan(page, case)
+    expect(page.locator("#barSplit")).to_be_hidden()  # nobody to split with yet
+    add_people(page, "Ann", "Ben")
+    page.locator(".item").first.locator(".chip", has_text="Ann").click()
+    page.click("#barSplit")
+    expect(page.locator("#barStatus")).to_contain_text("All items assigned")
+    expect(page.locator("#barSplit")).to_be_hidden()
+    expect(page.locator(".item").first.locator(".chip.on")).to_have_count(1)  # already-assigned item untouched
+    expect(page.locator(".item").nth(1).locator(".chip.all.on")).to_have_count(1)
 
 
 # ---------- receipt panels ----------
@@ -259,9 +271,9 @@ def test_tapping_an_item_opens_sheet_without_keyboard(page, case):
 
     price = sheet.locator("input").nth(1)
     price.fill(str(case.expected["items"][0]["price"] + 1))
-    expect(page.locator("#checkCard")).to_contain_text("Off by")
+    expect(page.locator("#checkCard .mismatch")).to_contain_text("than the subtotal")
     price.fill(str(case.expected["items"][0]["price"]))
-    expect(page.locator("#checkCard")).to_contain_text("✓ Matches")
+    expect(page.locator("#checkCard .mismatch")).to_have_count(0)
 
 
 def test_swipe_down_dismisses_sheet(page, case):
@@ -295,7 +307,7 @@ def test_move_fee_to_items_and_back(page, case):
     page.locator("#itemSheet .sheet-actions button", has_text="Move to items").click()
     expect(page.locator(".item")).to_have_count(n_items + 1)
     expect(page.locator('#checkCard [data-key^="fee:"]')).to_have_count(n_fees - 1)
-    expect(page.locator("#checkCard")).to_contain_text("✓ Matches")  # still adds up
+    expect(page.locator("#checkCard .mismatch")).to_have_count(0)  # still adds up
 
     page.locator(".item .item-main").last.click()
     page.locator("#itemSheet .sheet-actions button", has_text="Move to fees").click()
@@ -307,17 +319,17 @@ def test_edit_subtotal_and_add_fee(page, case):
     scan(page, case)
     page.locator('#checkCard [data-key="subtotal"]').click()
     page.locator("#itemSheet input").fill(str(case.expected["subtotal"] + 5))
-    expect(page.locator("#checkCard")).to_contain_text("Off by")
+    expect(page.locator("#checkCard .mismatch")).to_contain_text("than the subtotal")
     page.locator("#itemSheet button.btn.primary").click()
 
-    page.locator("#checkCard .card-foot button", has_text="Add fee").click()
+    page.locator("#addFee").click()
     sheet = page.locator("#itemSheet")
     expect(sheet.locator("h3")).to_have_text("New fee")
     sheet.locator("input").nth(0).fill("Kitchen appreciation")
     sheet.locator("input").nth(1).fill("5")
     sheet.locator("button.btn.primary").click()
     expect(page.locator("#checkCard")).to_contain_text("Kitchen appreciation")
-    expect(page.locator("#checkCard")).to_contain_text("✓ Matches")
+    expect(page.locator("#checkCard .mismatch")).to_have_count(0)
 
 
 # ---------- people, persistence, new receipt ----------
