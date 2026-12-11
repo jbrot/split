@@ -95,7 +95,9 @@ header h1 { font-size: 18px; margin: 0; flex: 1; min-width: 0; white-space: nowr
 .btn.small { min-height: 36px; padding: 0 12px; font-size: 14px; }
 .btn svg { width: 20px; height: 20px; }
 
-section { margin-top: 20px; }
+section { margin-top: 20px; scroll-margin-top: calc(68px + env(safe-area-inset-top)); } /* clear the sticky header */
+/* Tall enough that "Totals" can always scroll to the top of the screen. */
+#results { min-height: calc(100dvh - 68px - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .section-head h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; font-weight: 600; }
 .section-head .aside { font-size: 14px; color: var(--muted); }
@@ -321,8 +323,8 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
     </div>
   </section>
 
-  <section id="results">
-    <div class="section-head"><h2>Totals</h2></div>
+  <section id="bill">
+    <div class="section-head"><h2>Bill</h2></div>
     <div class="card" id="checkCard"></div>
     <div class="card paid-box" style="margin-top:8px">
       <label for="paid">Amount actually paid</label>
@@ -333,7 +335,11 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
       <p class="hint" id="paidHint"></p>
       <div class="tips" id="tips"></div>
     </div>
-    <div class="owed" id="owed" style="margin-top:8px"></div>
+  </section>
+
+  <section id="results">
+    <div class="section-head"><h2>Totals</h2></div>
+    <div class="owed" id="owed"></div>
   </section>
 </main>
 
