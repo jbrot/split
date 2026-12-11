@@ -1,10 +1,10 @@
 // Split — divide a receipt by line item, then scale everyone's share to what was actually paid.
 
-const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.13.0/+esm";
-const MODEL = "claude-opus-5-5";
+// Where receipts are sent for reading. Override in config.js (e.g. a Lambda URL when hosted on S3).
+const SCAN_ENDPOINT = window.SPLIT_CONFIG?.scanEndpoint || "api/scan";
+const HEIC_URL = "https://cdn.jsdelivr.net/npm/heic-to@1.6.7/+esm";
 const STORE_KEY = "split.bill.v1";
 const RECENT_KEY = "split.recent.v1";
-const APIKEY_KEY = "split.apikey.v1";
 const PALETTE_SIZE = 8;
 
 // ---------- storage ----------
@@ -21,7 +21,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 function blankBill(people = []) {
   return {
     people, items: [],
-    merchant: "", currency: "", receiptSubtotal: "", receiptTotal: "",
+    merchant: "", currency: "", receiptSubtotal: "", receiptTotal: "", receiptTip: "", fees: [],
     paid: "", paidCurrency: "", notes: "",
   };
 }
@@ -248,14 +248,14 @@ function renderItems() {
     area.replaceChildren(h("div", { class: "empty" },
       h("p", {}, "Scan a receipt or enter items by hand."),
       h("label", { class: "btn primary" }, "Scan receipt",
-        h("input", { type: "file", class: "vh scan-input", accept: "image/*,application/pdf", multiple: true, onchange: onScanInput })),
+        h("input", { type: "file", class: "vh scan-input", accept: "image/*,.heic,.heif,application/pdf", multiple: true, onchange: onScanInput })),
       h("button", { class: "btn ghost", onclick: addItem }, "Add item manually")));
     $("#itemsCount").textContent = "";
     return;
   }
   const { unassignedCount } = compute();
   area.replaceChildren(
-    h("div", { class: "items" }, bill.items.map(itemRow)),
+    h("div", { class: "items" + (bill.people.length >= 4 ? " compact" : "") }, bill.items.map(itemRow)),
     h("div", { class: "list-actions" },
       h("button", { class: "btn", onclick: addItem }, "+ Add item"),
       unassignedCount && bill.people.length
@@ -368,23 +368,31 @@ function renderResults() {
 
   // sanity check card
   const subtotal = num(bill.receiptSubtotal);
-  const diff = isFinite(subtotal) ? r.itemsSum - subtotal : NaN;
+  const fees = bill.fees || [];
+  const feesSum = fees.reduce((a, f) => a + (num(f.amount) || 0), 0);
+  const diff = isFinite(subtotal) ? r.itemsSum + feesSum - subtotal : NaN;
   const matches = isFinite(diff) && Math.abs(diff) < 0.005;
   const subInput = h("input", { class: "field inline-num", inputmode: "decimal", value: bill.receiptSubtotal ?? "", placeholder: "—",
     "aria-label": "Receipt subtotal",
     onchange: (e) => { bill.receiptSubtotal = e.target.value; save(); renderResults(); } });
-  $("#checkCard").replaceChildren(
+  $("#checkCard").replaceChildren(...[
     h("div", { class: "row" }, h("span", { class: "label" }, "Items total"), h("span", { class: "val" }, fmt(r.itemsSum, rc))),
+    ...fees.map((f) => h("div", { class: "row" },
+      h("span", { class: "label" }, `+ ${f.name}`),
+      h("span", { class: "val" }, fmt(num(f.amount), rc)))),
     h("div", { class: "row" }, h("span", { class: "label" }, "Receipt subtotal"), subInput),
     isFinite(diff) ? h("div", { class: "row" },
       h("span", { class: "label" }, "Check"),
       h("span", { class: "val " + (matches ? "status-ok" : "status-warn") }, matches ? "✓ Matches" : `Off by ${fmt(diff, rc)}`)) : null,
+    fees.length ? h("p", { class: "hint", style: "margin:6px 0 0" },
+      `${fees.length > 1 ? "Fees are" : "This fee is"} spread proportionally through the multiplier, like tax.`) : null,
     r.unassigned !== 0 || r.unassignedCount ? h("div", { class: "row" },
       h("span", { class: "label" }, `Unassigned (${r.unassignedCount})`),
       h("span", { class: "val status-warn" }, fmt(r.unassigned, rc))) : null,
     isFinite(r.ratio) ? h("div", { class: "row" },
       h("span", { class: "label" }, "Multiplier (tax, tip, fees, FX)"),
-      h("span", { class: "val" }, `×${r.ratio.toFixed(4)}`)) : null);
+      h("span", { class: "val" }, `×${r.ratio.toFixed(4)}`)) : null,
+  ].filter(Boolean));
 
   // paid hint + tip shortcuts
   const paidEl = $("#paid");
@@ -397,7 +405,8 @@ function renderResults() {
   const total = num(bill.receiptTotal);
   const base = isFinite(subtotal) ? subtotal : r.itemsSum;
   const sameCur = !bill.paidCurrency || !bill.currency || bill.paidCurrency.toUpperCase() === bill.currency.toUpperCase();
-  $("#tips").replaceChildren(...(isFinite(total) && sameCur ? [h("span", { class: "hint" }, "Add tip"), ...[15, 18, 20, 22].map((pct) =>
+  const hasTip = isFinite(num(bill.receiptTip)) && num(bill.receiptTip) > 0;
+  $("#tips").replaceChildren(...(isFinite(total) && sameCur && !hasTip ? [h("span", { class: "hint" }, "Add tip"), ...[15, 18, 20, 22].map((pct) =>
     h("button", { class: "btn small", onclick: () => {
       const d = decimals(pc);
       bill.paid = (total + (base * pct) / 100).toFixed(d);
@@ -448,54 +457,26 @@ function renderNotes() {
 }
 
 // ---------- scanning ----------
-const RECEIPT_SCHEMA = {
-  type: "object",
-  properties: {
-    merchant: { type: "string" },
-    currency: { type: "string", description: "ISO 4217 code of the prices on the receipt, e.g. USD, EUR, JPY." },
-    items: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          name: { type: "string" },
-          quantity: { type: "number" },
-          price: { type: "number", description: "Line total for this row (quantity x unit price, after any per-item discount)." },
-        },
-        required: ["name", "quantity", "price"],
-        additionalProperties: false,
-      },
-    },
-    subtotal: { type: ["number", "null"] },
-    tax: { type: ["number", "null"] },
-    tip: { type: ["number", "null"] },
-    total: { type: ["number", "null"] },
-    notes: { type: "string", description: "Anything the user should double-check (illegible rows, sums that don't match). Empty if none." },
-  },
-  required: ["merchant", "currency", "items", "subtotal", "tax", "tip", "total", "notes"],
-  additionalProperties: false,
-};
+// Phone photos are huge; downscale on-device so uploads are fast on cellular and fit request limits.
+const MAX_EDGE = 2400, MAX_PIXELS = 3_000_000;
 
-const PROMPT = `Extract the purchased line items from this receipt. If there are several images, they are parts of the same receipt; don't double-count overlapping rows.
-
-- One entry per printed line item. Keep the item name as printed, in a short readable form (expand obvious abbreviations only if certain).
-- \`price\` is the line total for the row, not the unit price. Use negative prices for discounts/comps listed above the subtotal.
-- Do NOT include subtotal, tax, tip, service charge, fees, or totals as items; put them in their own fields (null if absent). \`total\` is the final amount due as printed.
-- Fold modifiers printed beneath an item with their own price (e.g. "+ avocado 2.00") into the parent item's price.
-- Check that the items sum to the printed subtotal. If they don't, re-read the receipt; if it still doesn't match, explain briefly in \`notes\`.`;
-
-let sdkPromise;
-const loadSdk = () => (sdkPromise ??= import(SDK_URL).then((m) => m.default));
-
-async function fileToBlock(file) {
-  if (file.type === "application/pdf") {
-    return { type: "document", source: { type: "base64", media_type: "application/pdf", data: await toBase64(file) } };
-  }
-  // Downscale on-device: phone photos are huge, and smaller uploads are much faster on cellular.
-  const MAX_EDGE = 2400, MAX_PIXELS = 4_000_000;
+async function fileToPart(file) {
+  if (file.type === "application/pdf") return { media_type: "application/pdf", data: await toBase64(file) };
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
-  catch { throw new Error(`Can't read ${file.name || "that image"}. Try a JPEG or PNG.`); }
+  catch {
+    // Most browsers other than Safari can't decode iPhone HEIC photos natively.
+    const looksHeic = /image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name || "");
+    if (!looksHeic) throw new Error(`Can't read ${file.name || "that image"}. Try a JPEG or PNG.`);
+    try {
+      const { heicTo } = await import(HEIC_URL);
+      const jpeg = await heicTo({ blob: file, type: "image/jpeg", quality: 0.92 });
+      bmp = await createImageBitmap(jpeg);
+    } catch (err) {
+      console.error(err);
+      throw new Error(`Couldn't convert ${file.name || "that HEIC photo"}. Try exporting it as JPEG.`);
+    }
+  }
   let scale = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
   scale = Math.min(scale, Math.sqrt(MAX_PIXELS / (bmp.width * bmp.height)));
   const w = Math.round(bmp.width * scale), hgt = Math.round(bmp.height * scale);
@@ -504,7 +485,7 @@ async function fileToBlock(file) {
   canvas.getContext("2d").drawImage(bmp, 0, 0, w, hgt);
   bmp.close?.();
   const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.85));
-  return { type: "image", source: { type: "base64", media_type: "image/jpeg", data: await toBase64(blob) } };
+  return { media_type: "image/jpeg", data: await toBase64(blob) };
 }
 
 function toBase64(blob) {
@@ -522,36 +503,31 @@ async function onScanInput(e) {
   const files = [...e.target.files];
   e.target.value = "";
   if (!files.length) return;
-  const apiKey = store.get(APIKEY_KEY, "");
-  if (!apiKey) { openSettings("Add your Anthropic API key to scan receipts."); return; }
   if (bill.items.length && !confirm("Replace the current items with this receipt?")) return;
 
   const overlay = $("#scanning"), preview = $("#scanPreview");
-  const firstImage = files.find((f) => f.type.startsWith("image/"));
+  const firstImage = files.find((f) => /^image\/(jpeg|png|gif|webp)$/.test(f.type));
   if (firstImage) { preview.src = URL.createObjectURL(firstImage); preview.hidden = false; } else preview.hidden = true;
   overlay.hidden = false;
   scanAbort = new AbortController();
 
   try {
-    const [Anthropic, blocks] = await Promise.all([loadSdk(), Promise.all(files.map(fileToBlock))]);
-    const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 2 });
-    let response;
+    const parts = await Promise.all(files.map(fileToPart));
+    let res;
     try {
-      response = await client.beta.messages.create({
-        model: MODEL,
-        max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort: "medium", format: { type: "json_schema", schema: RECEIPT_SCHEMA } },
-        messages: [{ role: "user", content: [...blocks, { type: "text", text: PROMPT }] }],
-      }, { signal: scanAbort.signal });
+      res = await fetch(SCAN_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files: parts }),
+        signal: scanAbort.signal,
+      });
     } catch (err) {
-      throw new Error(describeApiError(Anthropic, err));
+      if (err.name === "AbortError") throw err;
+      throw new Error("Couldn't reach the scan server. Check your connection.");
     }
-    if (response.stop_reason === "refusal") throw new Error("Claude couldn't read this image. Try another photo.");
-    if (response.stop_reason === "max_tokens") throw new Error("Receipt too long to read in one go. Try photographing it in parts.");
-    const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-    applyScan(JSON.parse(text));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Scan failed (${res.status}).`);
+    applyScan(data);
   } catch (err) {
     if (scanAbort.signal.aborted) return;
     console.error(err);
@@ -563,17 +539,6 @@ async function onScanInput(e) {
   }
 }
 
-function describeApiError(Anthropic, err) {
-  if (err instanceof Anthropic.APIUserAbortError) return "Cancelled.";
-  if (err instanceof Anthropic.AuthenticationError) return "Your API key was rejected. Check it in Settings.";
-  if (err instanceof Anthropic.PermissionDeniedError) return "Your API key doesn't have access to this model.";
-  if (err instanceof Anthropic.RateLimitError) return "Rate limited by the Claude API. Wait a moment and try again.";
-  if (err instanceof Anthropic.BadRequestError) return `Claude rejected the request: ${err.message}`;
-  if (err instanceof Anthropic.APIStatusError) return `Claude API error (${err.status}). Try again.`;
-  if (err instanceof Anthropic.APIConnectionError) return "Couldn't reach the Claude API. Check your connection.";
-  return err.message || "Scan failed.";
-}
-
 function applyScan(data) {
   const round = (v) => (typeof v === "number" ? Math.round(v * 100) / 100 : "");
   bill.items = (data.items || []).map((it) => ({
@@ -581,7 +546,9 @@ function applyScan(data) {
   }));
   bill.merchant = data.merchant || "";
   bill.currency = validCurrency(data.currency) || "";
+  bill.fees = (data.fees || []).map((f) => ({ name: f.name || "Fee", amount: round(f.amount) }));
   bill.receiptSubtotal = data.subtotal != null ? String(round(data.subtotal)) : "";
+  bill.receiptTip = data.tip != null ? String(round(data.tip)) : "";
   bill.receiptTotal = data.total != null ? String(round(data.total)) : "";
   bill.paid = "";
   bill.notes = data.notes || "";
@@ -592,22 +559,12 @@ function applyScan(data) {
 }
 
 // ---------- settings ----------
-function openSettings(message) {
+function openSettings() {
   const dlg = $("#settingsSheet");
-  const keyInput = h("input", { class: "field", type: "password", value: store.get(APIKEY_KEY, ""), placeholder: "sk-ant-…",
-    autocomplete: "off", autocapitalize: "off", spellcheck: false });
   dlg.replaceChildren(
     h("div", { class: "sheet-grip" }),
-    h("form", { method: "dialog", class: "sheet-body", onsubmit: () => {
-      const v = keyInput.value.trim();
-      if (v) store.set(APIKEY_KEY, v); else store.del(APIKEY_KEY);
-    } },
+    h("form", { method: "dialog", class: "sheet-body" },
       h("h3", {}, "Settings"),
-      message ? h("div", { class: "banner" }, h("p", {}, message)) : null,
-      h("div", { class: "fieldset" },
-        h("label", {}, "Anthropic API key"),
-        keyInput,
-        h("p", { class: "hint" }, "Stored only in this browser and sent only to api.anthropic.com when you scan. Create one at console.anthropic.com.")),
       h("div", { class: "fieldset" },
         h("label", {}, "Receipt currency"),
         h("input", { class: "field", value: bill.currency, maxlength: 3, placeholder: "e.g. USD", autocapitalize: "characters",
@@ -617,7 +574,7 @@ function openSettings(message) {
           if (!confirm("Forget saved people suggestions?")) return;
           recent = []; store.set(RECENT_KEY, recent); render();
         } }, "Clear name history")),
-      h("button", { class: "btn primary", value: "save" }, "Save")));
+      h("button", { class: "btn primary", value: "done" }, "Done")));
   dlg.showModal();
 }
 

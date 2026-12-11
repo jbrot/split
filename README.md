@@ -1,42 +1,45 @@
 # Split
 
-A static, phone-first web app for going dutch on a receipt:
+A phone-first web app for going dutch on a receipt:
 
-1. **Scan**: take a photo (or several, for a long receipt) or upload a PDF. Claude reads the line items.
+1. **Scan**: take a photo (or several, for a long receipt) or upload a PDF. Claude reads the line items,
+   and separates surcharges like "SF Mandate 4%" into fees.
 2. **Assign**: tap people's chips on each item. Shared items split evenly. Open an item to give
    uneven shares (e.g. 2:1), fix a name or price, or split "3× IPA" into three rows.
-3. **Check**: the app compares the items total with the receipt subtotal.
+3. **Check**: items + fees are compared with the receipt subtotal.
 4. **Pay**: enter what you actually paid (tax, tip, fees, any currency). Each person's subtotal is
-   scaled by `paid ÷ items total`, then rounded so the shares add up to exactly what was paid.
+   scaled by `paid ÷ items total` and rounded so the shares add up to exactly what was paid.
 
 The current bill and recent names are saved in the browser, so reloading the page doesn't lose your work.
 
-## Scanning / API key
+## Layout
 
-Scanning calls the Claude API (`claude-opus-5-5`) directly from the browser. Open **Settings** (gear icon)
-and paste an Anthropic API key. The key is stored only in that browser's localStorage and is only
-sent to `api.anthropic.com`. You don't need a key to enter items by hand.
-
-Because the key lives in the browser, only use this on your own devices. A dedicated key with a
-spend limit (set in the Anthropic Console) is a good idea.
-
-## Run locally
-
-```sh
-python3 -m http.server 8000
-# open http://localhost:8000
+```
+web/              static site (deploy this to S3)
+  config.js       scanEndpoint: where receipts are sent for reading
+backend/
+  scan.py         receipt → JSON via Claude (shared by the dev server and the future Lambda)
+  dev_server.py   local server: serves web/ and POST /api/scan
 ```
 
-## Host on S3
+The browser downsizes photos (and converts HEIC) before uploading. The Anthropic API key only
+lives on the server.
 
-It's plain static files, with no build step:
+## Local development
 
 ```sh
-aws s3 sync . s3://YOUR-BUCKET --exclude ".*" --exclude "README.md"
+python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+cp .env.example .env          # then put your key in .env (it's gitignored)
+.venv/bin/python backend/dev_server.py
 ```
 
-Serve the bucket with static website hosting (index document `index.html`) or, better, through
-CloudFront. Use HTTPS if you can: "Add to Home Screen", the share sheet and clipboard copy all need
-a secure context.
+Open http://localhost:8000, or http://<this machine's LAN IP>:8000 on your phone. On NixOS, open
+the port first with `sudo nixos-firewall-tool open tcp 8000`.
 
-On iPhone: open the site in Safari → Share → **Add to Home Screen** for a full-screen app.
+Get an API key at console.anthropic.com → API Keys. A dedicated workspace with a monthly spend
+limit is a good idea.
+
+## Deploying (planned)
+
+`web/` goes to S3 + CloudFront; `backend/scan.py` runs behind a Lambda function URL. Point
+`web/config.js` at the Lambda URL.
