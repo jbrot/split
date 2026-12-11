@@ -5,6 +5,7 @@ const SCAN_ENDPOINT = window.SPLIT_CONFIG?.scanEndpoint || "api/scan";
 const HEIC_URL = "https://cdn.jsdelivr.net/npm/heic-to@1.6.7/+esm";
 const STORE_KEY = "split.bill.v1";
 const RECENT_KEY = "split.recent.v1";
+const IMAGES_KEY = "split.images.v1";
 const PALETTE_SIZE = 8;
 
 // ---------- storage ----------
@@ -29,6 +30,27 @@ function blankBill(people = []) {
 let bill = Object.assign(blankBill(), store.get(STORE_KEY, {}));
 let recent = store.get(RECENT_KEY, []);
 const save = () => store.set(STORE_KEY, bill);
+
+// Receipt photos from the last scan, used to show each item's line of the receipt.
+// Stored as data URLs (so they survive a reload); displayed via blob URLs.
+let images = [];
+function dataUrlToObjectUrl(src) {
+  try {
+    const [head, b64] = src.split(",");
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: head.slice(5).split(";")[0] }));
+  } catch { return src; }
+}
+function setImages(list, persist = true) {
+  for (const img of images) if (img?.url?.startsWith("blob:")) URL.revokeObjectURL(img.url);
+  images = list.map((i) => (i ? { ...i, url: dataUrlToObjectUrl(i.src) } : null));
+  if (!persist) return;
+  try { localStorage.setItem(IMAGES_KEY, JSON.stringify(list)); }
+  catch { store.del(IMAGES_KEY); } // over quota: keep in memory for this session only
+}
+setImages(store.get(IMAGES_KEY, []), false);
 
 // ---------- helpers ----------
 const $ = (s) => document.querySelector(s);
@@ -165,13 +187,46 @@ function removePerson(id) {
   save(); render();
 }
 
+let renamingId = null;
+
+function finishRename(id, value) {
+  renamingId = null;
+  const p = personById(id);
+  const name = (value ?? "").trim();
+  if (p && name && name !== p.name) {
+    // Replace the old spelling in the suggestions too, so typos don't linger.
+    recent = [name, ...recent.filter((r) => r.toLowerCase() !== p.name.toLowerCase() && r.toLowerCase() !== name.toLowerCase())].slice(0, 16);
+    store.set(RECENT_KEY, recent);
+    p.name = name;
+    save(); render();
+  } else renderPeople();
+}
+
 function renderPeople() {
   const box = $("#people");
-  box.replaceChildren(...bill.people.map((p) =>
-    h("span", { class: "person-tag", "--pc": personColor(p) },
+  let focusInput = null;
+  box.replaceChildren(...bill.people.map((p) => {
+    let label;
+    if (p.id === renamingId) {
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; finishRename(p.id, value); } };
+      label = focusInput = h("input", { class: "pname-input", value: p.name, enterkeyhint: "done", autocapitalize: "words",
+        autocomplete: "off", "aria-label": `Rename ${p.name}`,
+        onkeydown: (e) => {
+          if (e.key === "Enter") { e.preventDefault(); finish(e.target.value); }
+          if (e.key === "Escape") finish(null);
+        },
+        onblur: (e) => finish(e.target.value) });
+    } else {
+      label = h("button", { class: "pname", "aria-label": `Rename ${p.name}`,
+        onclick: () => { renamingId = p.id; renderPeople(); } }, p.name);
+    }
+    return h("span", { class: "person-tag", "--pc": personColor(p) },
       h("span", { class: "dot" }, initials(p.name)),
-      p.name,
-      h("button", { class: "x", "aria-label": `Remove ${p.name}`, onclick: () => removePerson(p.id) }, "×"))));
+      label,
+      h("button", { class: "x", "aria-label": `Remove ${p.name}`, onclick: () => removePerson(p.id) }, "×"));
+  }));
+  if (focusInput) { focusInput.focus(); focusInput.select(); }
   $("#peopleCount").textContent = bill.people.length ? `${bill.people.length}` : "";
   const present = new Set(bill.people.map((p) => p.name.toLowerCase()));
   const sugg = recent.filter((r) => !present.has(r.toLowerCase())).slice(0, 10);
@@ -224,23 +279,191 @@ function itemRow(item) {
       : `${fmt(price / n, receiptCur())} each`;
   }
 
-  return h("div", { class: "item" + (total > 0 ? "" : " unassigned"), "data-id": item.id },
+  const nameLine = () => h("span", { class: "item-name" },
+    qty > 1 ? h("span", { class: "item-qty" }, `${qty}× `) : null,
+    item.name || h("i", { style: "color:var(--muted)" }, "Unnamed item"));
+  const main = h("div", { class: "pane" },
     h("button", { class: "item-main", onclick: () => openItemSheet(item.id) },
-      h("span", { class: "item-name" },
-        qty > 1 ? h("span", { class: "item-qty" }, `${qty}× `) : null,
-        item.name || h("i", { style: "color:var(--muted)" }, "Unnamed item")),
+      nameLine(),
       h("span", { class: "item-price" }, fmt(price, receiptCur()))),
     bill.people.length
       ? h("div", { class: "chips" }, chips)
       : h("p", { class: "hint" }, "Add people above to assign this item."),
     shareText ? h("div", { class: "item-share" }, shareText) : null);
+
+  return h("div", { class: "item" + (total > 0 ? "" : " unassigned"), "data-id": item.id }, main);
+}
+
+// The slice of the receipt photo that an item was read from, with a little padding for context.
+function cropEl(box) {
+  const img = box && images[box.image];
+  if (!img) return null;
+  const padY = Math.max(6, (box.y1 - box.y0) * 0.4), padX = 10;
+  const x0 = Math.max(0, box.x0 - padX), x1 = Math.min(1000, box.x1 + padX);
+  const y0 = Math.max(0, box.y0 - padY), y1 = Math.min(1000, box.y1 + padY);
+  const cw = (x1 - x0) / 1000, ch = (y1 - y0) / 1000;
+  return h("div", { class: "crop", style: `aspect-ratio: ${(cw * img.w).toFixed(1)} / ${(ch * img.h).toFixed(1)}` },
+    h("img", { src: img.url, alt: "Receipt line", draggable: false,
+      style: `width: ${100 / cw}%; left: ${-x0 / 10 / cw}%; top: ${-y0 / 10 / ch}%` }),
+    // Outline the item's own line and dim the neighbouring lines shown for context.
+    h("div", { class: "mark", style: `left: ${((box.x0 - x0) / (x1 - x0)) * 100}%; top: ${((box.y0 - y0) / (y1 - y0)) * 100}%;`
+      + ` width: ${((box.x1 - box.x0) / (x1 - x0)) * 100}%; height: ${((box.y1 - box.y0) / (y1 - y0)) * 100}%` }));
 }
 
 function updateRow(item) {
   const old = document.querySelector(`.item[data-id="${item.id}"]`);
   if (old) old.replaceWith(itemRow(item));
   else renderItems();
+  if (panel.open) layoutPanel();
 }
+
+// ---------- receipt panel ----------
+// Swiping an item left slides the receipt photo over the items list, lined up so that the
+// item's printed line sits where the item's row was, outlined; tap the outline to edit the item.
+const panel = { el: $("#receiptPanel"), wrap: $("#itemsWrap"), open: false, itemId: null, anchorY: null };
+
+function boxedItems(imageIdx) {
+  return bill.items.filter((it) => it.box && it.box.image === imageIdx && images[imageIdx]);
+}
+
+function layoutPanel(itemId = panel.itemId, anchorY = panel.anchorY) {
+  const item = bill.items.find((i) => i.id === itemId && i.box && images[i.box.image]);
+  const imgIdx = item ? item.box.image : images.findIndex((img, idx) => img && boxedItems(idx).length);
+  const img = images[imgIdx];
+  const boxes = img ? boxedItems(imgIdx).map((it) => it.box) : [];
+  if (!boxes.length) return false;
+  panel.itemId = item?.id ?? null;
+  panel.anchorY = anchorY;
+
+  // Fit the receipt column (the span of all detected lines, plus a margin) to the panel's width.
+  let ux0 = Math.min(...boxes.map((b) => b.x0)), ux1 = Math.max(...boxes.map((b) => b.x1));
+  const margin = (ux1 - ux0) * 0.06;
+  ux0 = Math.max(0, ux0 - margin); ux1 = Math.min(1000, ux1 + margin);
+  const W = panel.wrap.clientWidth;
+  const scale = W / (((ux1 - ux0) / 1000) * img.w);
+  const dw = img.w * scale, dh = img.h * scale;
+  const X = (v) => (v / 1000) * dw, Y = (v) => (v / 1000) * dh;
+  const left = -X(ux0);
+  const top = item && anchorY != null
+    ? anchorY - Y((item.box.y0 + item.box.y1) / 2)
+    : 56 - Y(Math.min(...boxes.map((b) => b.y0)));
+
+  panel.el.replaceChildren(
+    h("img", { src: img.url, alt: "Receipt", draggable: false,
+      style: `width:${dw}px; height:${dh}px; left:${left}px; top:${top}px` }),
+    // Only the swiped item is outlined (tap it to edit); opening from the header shows the plain receipt.
+    item ? h("button", {
+      class: "rmark", "aria-label": `Edit ${item.name || "item"}`,
+      style: `left:${left + X(item.box.x0) - 4}px; top:${top + Y(item.box.y0) - 3}px;`
+        + ` width:${X(item.box.x1 - item.box.x0) + 8}px; height:${Y(item.box.y1 - item.box.y0) + 6}px`,
+      onclick: () => openItemSheet(item.id),
+    }) : "",
+    h("button", { class: "btn small receipt-close", onclick: closePanel }, "‹ Items"));
+  return true;
+}
+
+function setPanelX(x, animate) {
+  panel.el.classList.toggle("dragging", !animate);
+  panel.el.style.transform = `translateX(${x}px)`;
+}
+
+function showPanel() {
+  panel.el.hidden = false;
+  panel.wrap.classList.add("open");
+}
+
+function openPanel(itemId = null, anchorY = null) {
+  if (!layoutPanel(itemId, anchorY)) return;
+  if (!panel.open && panel.el.hidden) {
+    showPanel();
+    setPanelX(panel.wrap.clientWidth, false);
+    panel.el.getBoundingClientRect(); // commit the off-screen start position so the slide animates
+  }
+  panel.open = true;
+  setPanelX(0, true);
+}
+
+let closeTimer;
+function closePanel() {
+  panel.open = false;
+  setPanelX(panel.wrap.clientWidth, true);
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(() => { if (!panel.open) hidePanelNow(); }, 280);
+}
+
+function hidePanelNow() {
+  panel.open = false;
+  panel.el.hidden = true;
+  panel.wrap.classList.remove("open");
+  panel.el.replaceChildren();
+}
+
+// A drag that ends over a button shouldn't also click it.
+function swallowNextClick() {
+  const stop = (e) => { e.stopPropagation(); e.preventDefault(); };
+  window.addEventListener("click", stop, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 80);
+}
+
+// Horizontal drag tracking. `dir` is -1 for "drag left to open", +1 for "drag right to close".
+function trackHorizontalDrag(target, { dir, canStart, onStart, onMove, onEnd }) {
+  let st = null;
+  target.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || !canStart(e)) return;
+    st = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false, ctx: null, e };
+  });
+  target.addEventListener("pointermove", (e) => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.dragging) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { st = null; return; } // vertical scroll
+      if (dx * dir < 10 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+      st.dragging = true;
+      st.ctx = onStart(st.e);
+      try { target.setPointerCapture(e.pointerId); } catch {}
+    }
+    onMove(dx, st.ctx);
+  });
+  const end = (e) => {
+    if (!st || e.pointerId !== st.id) return;
+    const s = st; st = null;
+    if (!s.dragging) return;
+    swallowNextClick();
+    onEnd(e.type === "pointercancel" ? 0 : e.clientX - s.x, s.ctx);
+  };
+  target.addEventListener("pointerup", end);
+  target.addEventListener("pointercancel", end);
+}
+
+trackHorizontalDrag($("#itemsArea"), {
+  dir: -1,
+  canStart: (e) => {
+    if (panel.open) return false;
+    const row = e.target.closest(".item");
+    const item = row && bill.items.find((i) => i.id === row.dataset.id);
+    return !!(item?.box && images[item.box.image]);
+  },
+  onStart: (e) => {
+    const row = e.target.closest(".item");
+    const r = row.getBoundingClientRect(), w = panel.wrap.getBoundingClientRect();
+    layoutPanel(row.dataset.id, r.top + r.height / 2 - w.top);
+    showPanel();
+    clearTimeout(closeTimer);
+  },
+  onMove: (dx) => setPanelX(Math.max(0, panel.wrap.clientWidth + dx), false),
+  onEnd: (dx) => (dx < -panel.wrap.clientWidth * 0.2 ? openPanel(panel.itemId, panel.anchorY) : closePanel()),
+});
+
+trackHorizontalDrag(panel.el, {
+  dir: 1,
+  canStart: () => panel.open,
+  onStart: () => {},
+  onMove: (dx) => setPanelX(Math.max(0, dx), false),
+  onEnd: (dx) => (dx > panel.wrap.clientWidth * 0.2 ? closePanel() : openPanel(panel.itemId, panel.anchorY)),
+});
+
+window.addEventListener("keydown", (e) => { if (e.key === "Escape" && panel.open) closePanel(); });
+window.addEventListener("resize", () => { if (panel.open) layoutPanel(); });
 
 function renderItems() {
   const area = $("#itemsArea");
@@ -254,14 +477,19 @@ function renderItems() {
     return;
   }
   const { unassignedCount } = compute();
+  const hasCrops = bill.items.some((it) => it.box && images[it.box.image]);
   area.replaceChildren(
+    hasCrops ? h("p", { class: "hint", style: "margin:0 0 8px" }, "Swipe an item left to see it on the receipt.") : "",
     h("div", { class: "items" + (bill.people.length >= 4 ? " compact" : "") }, bill.items.map(itemRow)),
     h("div", { class: "list-actions" },
       h("button", { class: "btn", onclick: addItem }, "+ Add item"),
       unassignedCount && bill.people.length
         ? h("button", { class: "btn", onclick: splitRestEvenly }, "Split rest evenly")
         : null));
-  $("#itemsCount").textContent = `${bill.items.length} item${bill.items.length > 1 ? "s" : ""}`;
+  $("#itemsCount").replaceChildren(`${bill.items.length} item${bill.items.length > 1 ? "s" : ""}`,
+    hasCrops ? h("button", { class: "btn small ghost", style: "margin-left:6px",
+      onclick: () => (panel.open ? closePanel() : openPanel()) }, "Receipt ⇆") : "");
+  if (panel.open && !layoutPanel()) hidePanelNow();
 }
 
 function splitRestEvenly() {
@@ -324,6 +552,7 @@ function openItemSheet(id, isNew = false) {
     h("div", { class: "sheet-grip" }),
     h("form", { method: "dialog", class: "sheet-body" },
       h("h3", {}, isNew ? "New item" : "Edit item"),
+      cropEl(item.box),
       h("div", { class: "fieldset" }, h("label", {}, "Name"), nameInput),
       h("div", { class: "two" },
         h("div", { class: "fieldset" }, h("label", {}, "Line price"), priceInput),
@@ -354,7 +583,7 @@ function splitByQty(item) {
     id: uid(), name: item.name, qty: 1,
     // last row absorbs rounding so the total is unchanged
     price: i < qty - 1 ? unitCents / 100 : Math.round(price * 100 - unitCents * (qty - 1)) / 100,
-    shares: {},
+    shares: {}, box: item.box,
   }));
   const idx = bill.items.indexOf(item);
   bill.items.splice(idx, 1, ...rows);
@@ -485,7 +714,7 @@ async function fileToPart(file) {
   canvas.getContext("2d").drawImage(bmp, 0, 0, w, hgt);
   bmp.close?.();
   const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.85));
-  return { media_type: "image/jpeg", data: await toBase64(blob) };
+  return { media_type: "image/jpeg", data: await toBase64(blob), w, h: hgt };
 }
 
 function toBase64(blob) {
@@ -518,7 +747,7 @@ async function onScanInput(e) {
       res = await fetch(SCAN_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files: parts }),
+        body: JSON.stringify({ files: parts.map(({ media_type, data }) => ({ media_type, data })) }),
         signal: scanAbort.signal,
       });
     } catch (err) {
@@ -527,7 +756,7 @@ async function onScanInput(e) {
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `Scan failed (${res.status}).`);
-    applyScan(data);
+    applyScan(data, parts);
   } catch (err) {
     if (scanAbort.signal.aborted) return;
     console.error(err);
@@ -539,10 +768,19 @@ async function onScanInput(e) {
   }
 }
 
-function applyScan(data) {
+function validBox(b) {
+  if (!b || !Number.isInteger(b.image) || !images[b.image]) return null;
+  const ok = (v) => Number.isFinite(v) && v >= 0 && v <= 1000;
+  if (![b.x0, b.y0, b.x1, b.y1].every(ok) || b.x1 <= b.x0 || b.y1 <= b.y0) return null;
+  return { image: b.image, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 };
+}
+
+function applyScan(data, parts) {
   const round = (v) => (typeof v === "number" ? Math.round(v * 100) / 100 : "");
+  setImages(parts.map((p) => (p.media_type.startsWith("image/")
+    ? { src: `data:${p.media_type};base64,${p.data}`, w: p.w, h: p.h } : null)));
   bill.items = (data.items || []).map((it) => ({
-    id: uid(), name: it.name || "", qty: it.quantity || 1, price: round(it.price), shares: {},
+    id: uid(), name: it.name || "", qty: it.quantity || 1, price: round(it.price), shares: {}, box: validBox(it.box),
   }));
   bill.merchant = data.merchant || "";
   bill.currency = validCurrency(data.currency) || "";
@@ -589,34 +827,19 @@ document.querySelectorAll(".scan-input").forEach((el) => el.addEventListener("ch
 $("#cancelScan").addEventListener("click", () => { scanAbort?.abort(); $("#scanning").hidden = true; });
 $("#settingsBtn").addEventListener("click", () => openSettings());
 $("#newBill").addEventListener("click", () => {
-  if (bill.items.length && !confirm("Start a new bill? People are kept; items and totals are cleared.")) return;
-  bill = blankBill(bill.people);
+  if ((bill.items.length || bill.people.length) && !confirm("Start a new receipt? This clears people, items, and totals.")) return;
+  bill = blankBill();
+  setImages([]);
+  hidePanelNow();
   $("#paid").value = ""; $("#paidCur").value = "";
   save(); render(); window.scrollTo({ top: 0, behavior: "smooth" });
 });
 $("#paid").addEventListener("input", (e) => { bill.paid = e.target.value; save(); renderResults(); });
 $("#paidCur").addEventListener("input", (e) => { bill.paidCurrency = e.target.value.toUpperCase(); save(); renderResults(); });
 $("#barBtn").addEventListener("click", () => $("#results").scrollIntoView({ behavior: "smooth" }));
-$("#shareBtn").addEventListener("click", shareSummary);
 
 // Tap the backdrop to close sheets.
 document.querySelectorAll("dialog.sheet").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
-
-async function shareSummary() {
-  const r = compute();
-  const pc = paidCur();
-  const lines = [
-    `${bill.merchant || "Bill"}: ${fmt(r.paid, pc)} total`,
-    ...bill.people.map((p) => `${p.name}: ${fmt(r.owed[p.id], pc)}`),
-  ];
-  if (r.unassignedCount) lines.push(`(${fmt(r.unassigned, receiptCur())} unassigned)`);
-  const text = lines.join("\n");
-  try {
-    if (navigator.share) { await navigator.share({ text }); return; }
-  } catch (e) { if (e.name === "AbortError") return; }
-  try { await navigator.clipboard.writeText(text); toast("Copied to clipboard"); }
-  catch { prompt("Copy this:", text); }
-}
 
 $("#paid").value = bill.paid || "";
 $("#paidCur").value = bill.paidCurrency || "";

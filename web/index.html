@@ -107,6 +107,11 @@ section { margin-top: 20px; }
   border-radius: 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
 }
 .person-tag .x { width: 32px; height: 32px; border: 0; background: transparent; color: var(--muted); border-radius: 16px; font-size: 18px; line-height: 1; }
+.pname { border: 0; background: transparent; padding: 0 2px; font: inherit; color: inherit; }
+.pname-input {
+  width: 9em; height: 30px; border: 0; border-bottom: 2px solid var(--accent); border-radius: 0;
+  background: transparent; outline: none; padding: 0 2px;
+}
 .dot {
   width: 28px; height: 28px; border-radius: 14px; display: grid; place-items: center;
   font-size: 13px; font-weight: 700; color: #fff; background: var(--pc); flex: none;
@@ -140,8 +145,30 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix
 .items { display: grid; gap: 8px; }
 .item {
   background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow);
-  border: 1px solid var(--line); border-left: 4px solid var(--line); padding: 10px 12px 12px;
+  border: 1px solid var(--line); border-left: 4px solid var(--line); overflow: hidden;
 }
+.pane { padding: 10px 12px 12px; }
+.items { touch-action: pan-y; } /* horizontal drags are ours (swipe to receipt) */
+/* The receipt panel slides over the items list, edge to edge. */
+.items-wrap { position: relative; overflow: hidden; margin: 0 -16px; padding: 0 16px; }
+.items-wrap.open { min-height: 75vh; }
+.receipt-panel {
+  position: absolute; inset: 0; z-index: 2; overflow: hidden; background: #262624;
+  transform: translateX(100%); transition: transform .25s cubic-bezier(.2,.8,.2,1);
+  touch-action: pan-y; box-shadow: -8px 0 24px rgb(0 0 0 / .25);
+}
+.receipt-panel[hidden] { display: none; }
+.receipt-panel.dragging { transition: none; }
+.receipt-panel img { position: absolute; max-width: none; user-select: none; -webkit-user-select: none; pointer-events: none; }
+.rmark {
+  position: absolute; padding: 0; border: 0; border-radius: 4px;
+  background: rgb(255 214 10 / .28); outline: 3px solid #1f6f5c;
+}
+.receipt-close { position: absolute; top: 10px; left: 10px; z-index: 1; box-shadow: var(--shadow); }
+.crop { position: relative; width: 100%; overflow: hidden; border-radius: 8px; background: #fff; }
+.crop .mark { position: absolute; border-radius: 3px; outline: 2px solid var(--accent); outline-offset: 1px;
+  box-shadow: 0 0 0 999px rgb(255 255 255 / .6); }
+.crop img { position: absolute; max-width: none; display: block; user-select: none; -webkit-user-select: none; pointer-events: none; }
 .item.unassigned { border-left-color: var(--warn); }
 .item-main {
   display: flex; gap: 12px; align-items: baseline; width: 100%; border: 0; background: transparent; padding: 2px 0 8px; text-align: left;
@@ -282,7 +309,10 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
 
   <section>
     <div class="section-head"><h2>Items</h2><span class="aside" id="itemsCount"></span></div>
-    <div id="itemsArea"></div>
+    <div class="items-wrap" id="itemsWrap">
+      <div id="itemsArea"></div>
+      <div class="receipt-panel" id="receiptPanel" hidden></div>
+    </div>
   </section>
 
   <section id="results">
@@ -298,7 +328,6 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
       <div class="tips" id="tips"></div>
     </div>
     <div class="owed" id="owed" style="margin-top:8px"></div>
-    <div class="list-actions"><button class="btn primary" id="shareBtn">Share summary</button></div>
   </section>
 </main>
 

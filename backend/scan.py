@@ -38,8 +38,30 @@ RECEIPT_SCHEMA = {
                         "type": "number",
                         "description": "Line total for this row (quantity x unit price, after any per-item discount).",
                     },
+                    "box": {
+                        "anyOf": [
+                            {
+                                "type": "object",
+                                "description": (
+                                    "Where this line is printed: the tight bounding box around the item's text "
+                                    "and its price, as integers from 0 to 1000 relative to the image's width (x) "
+                                    "and height (y). Origin is the top-left corner."
+                                ),
+                                "properties": {
+                                    "image": {"type": "integer", "description": "0-based index of the image."},
+                                    "x0": {"type": "integer"},
+                                    "y0": {"type": "integer"},
+                                    "x1": {"type": "integer"},
+                                    "y1": {"type": "integer"},
+                                },
+                                "required": ["image", "x0", "y0", "x1", "y1"],
+                                "additionalProperties": False,
+                            },
+                            {"type": "null"},
+                        ]
+                    },
                 },
-                "required": ["name", "quantity", "price"],
+                "required": ["name", "quantity", "price", "box"],
                 "additionalProperties": False,
             },
         },
@@ -77,6 +99,7 @@ PROMPT = """Extract the purchased line items from this receipt. If there are sev
 - Percentage surcharges, service charges, and fees (anything that isn't something a person ordered) go in `fees`, not `items`, even when they're listed among the items above the subtotal.
 - `tip` and `total`: if any copy shows a tip and a final total (printed or handwritten), use those; otherwise `total` is the amount due as printed.
 - Fold modifiers printed beneath an item with their own price (e.g. "+ avocado 2.00") into the parent item's price.
+- `box` locates the item on the copy you read it from, covering the name through the price (include continuation lines if the name or price wraps). Use null for files that aren't images.
 - Check that items plus fees sum to the printed subtotal. If they don't, re-read the receipt; if it still doesn't match, explain briefly in `notes`."""
 
 
