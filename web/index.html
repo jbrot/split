@@ -152,7 +152,9 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix
 .pane { padding: 10px 12px 12px; }
 /* A receipt panel slides over its section (items or bill), edge to edge. Horizontal drags in the
    section are ours (swipe to receipt); vertical ones still scroll the page. */
-.panel-wrap { position: relative; overflow: hidden; margin: 0 -16px; padding: 0 16px; }
+/* clip, not hidden: an overflow:hidden box is still a scroll container, which Safari will scroll
+   (to bring a row or focused field into view) instead of the page. */
+.panel-wrap { position: relative; overflow: hidden; overflow: clip; margin: 0 -16px; padding: 0 16px; }
 .panel-wrap.open { min-height: 75vh; }
 #itemsArea .items, #billArea { touch-action: pan-y; }
 .receipt-panel {

@@ -445,33 +445,40 @@ function swallowNextClick() {
 }
 
 // Horizontal drag tracking. `dir` is -1 for "drag left to open", +1 for "drag right to close".
+// Moves and the release are followed on the window: once the receipt panel slides in under the
+// pointer, events would otherwise go to the panel and the drag would never see the release.
 function trackHorizontalDrag(target, { dir, canStart, onStart, onMove, onEnd }) {
-  let st = null;
-  target.addEventListener("pointerdown", (e) => {
-    if (e.button > 0 || !canStart(e)) return;
-    st = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false, e };
+  target.addEventListener("pointerdown", (down) => {
+    if (down.button > 0 || !canStart(down)) return;
+    const st = { x: down.clientX, y: down.clientY, id: down.pointerId, dragging: false };
+    const stop = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", end, true);
+      window.removeEventListener("pointercancel", end, true);
+    };
+    const move = (e) => {
+      if (e.pointerId !== st.id) return;
+      const dx = e.clientX - st.x, dy = e.clientY - st.y;
+      if (!st.dragging) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return stop(); // vertical scroll
+        if (dx * dir < 10 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+        st.dragging = true;
+        onStart(down);
+        try { target.setPointerCapture(st.id); } catch {}
+      }
+      onMove(dx);
+    };
+    const end = (e) => {
+      if (e.pointerId !== st.id) return;
+      stop();
+      if (!st.dragging) return;
+      swallowNextClick();
+      onEnd(e.type === "pointercancel" ? 0 : e.clientX - st.x);
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", end, true);
+    window.addEventListener("pointercancel", end, true);
   });
-  target.addEventListener("pointermove", (e) => {
-    if (!st || e.pointerId !== st.id) return;
-    const dx = e.clientX - st.x, dy = e.clientY - st.y;
-    if (!st.dragging) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { st = null; return; } // vertical scroll
-      if (dx * dir < 10 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
-      st.dragging = true;
-      onStart(st.e);
-      try { target.setPointerCapture(e.pointerId); } catch {}
-    }
-    onMove(dx);
-  });
-  const end = (e) => {
-    if (!st || e.pointerId !== st.id) return;
-    const s = st; st = null;
-    if (!s.dragging) return;
-    swallowNextClick();
-    onEnd(e.type === "pointercancel" ? 0 : e.clientX - s.x);
-  };
-  target.addEventListener("pointerup", end);
-  target.addEventListener("pointercancel", end);
 }
 
 const itemsPanel = createReceiptPanel({

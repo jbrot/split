@@ -1,0 +1,52 @@
+{
+  "id": "msg_011Chvb3msmf1qQS8Exu23G4",
+  "container": null,
+  "content": [
+    {
+      "signature": "CAQSqwoKEAgUGAI4AUIIdGhpbmtpbmcSDJ5bo2Usjdu21gR7OBoMFzxO9r9egHwP/4vtIjCwIQWNgIY2GLRmkOKpwH55JZBnZoJdQHAN21NdRByKjzaptRTei3cPZSbXslqzM8UqyAno9XC8oI8oZhM1Zcf6UMwjLerMvxKXvYQuDeLz86fa8Cy82dRbCo5HEMCZew0bUSUSpqr6JI86T6qYPM2NIeTpa7gg5GMYV5MZFwCNUjpLH10zCernyW2QviAHxepSc0BMNwMVTQr6Of/5r1aODEvbrR1uQwtq2g0y3ZdPP9RBidAwzfmTVRRohZ1Ki938FmFbQMolFKqF8fXUC+84ILSAho2TxZARaU7tRRJ34rSfHbsY2OG4EjB8mo8HeTtPjuUVrKZJVF3fV9eqLIwvAMOGB/rGH4ni6eKtgfSzqJam9tKrUKDikkkrC+z/AMMu8CupHQLde8YPiEY0z76Nrd0244FNocd3Qae356hhmk0eJadlzf8H9JQe/5p6UeksdL6tlZfaKU19nYWkUYPldkT3AamuKIAMncaSVv1SvPBTd2tx5ciun7cKSiVw8I6Uocnh4f7P/VUS4K9mnsrFsCgHSy2/gu+3OYBcMkNKZ4n+9V6/X0mxGpdfJiU07fpA4L9Ea02Qu4fHIPZmk/yBSfgcvhHCL9LUq/7sx/smkekutKGkI/sgHOrYDzqq78iY9hYcw6Yih2KL4+BAV5wieDSnxD6kMGTm33R1KvEyQ1JesW6BqSZNOyX34u2oGjD/vR4mKvx76poTC1bJStbmWixc3SO3FjzrHx3B5YC5xL+i1Jhi83iNBhedgRQDW9EzhAwIbPGokdq/y0RYchfBTVDqFjREo6o19i8V6EgSXgb9AWC4Dtc3MB7Xaj6vXwBGeq2hugwYf81ybOLEwMbzbwi8HbZ48H6/PnJ13WMQ+qh0RFpZjG57dFYTYaBQUT/uhzckCgSPQY+5v6unOAI0Mj6pX1qdwvt4Dh7zVWnyhf5+Rl+8ksjWQy8nfRTvHtw/yzbWI4woCn/vgKK+M8Rw9boq+VkxWAOesZUZa+Td3I6RXORUsxe12wmEt3249JKBiVeL1HIGw15zcwiM571Sk963suG3r8MneRDSDT+ek+tl0NTz0AbbMwEtYXpRlb+1++XIrVsrl3872hmLCY1JdgEbmL28MExERGRNWBVSmBiQ3V/nSFhSwelGRpry3sS3AX51N1VTlS8IFxwj0XE0O1i+kNCJ7q/MCBJc5A2SzRn0+vcRwq73Qs5p8jH6WNGUXiN1YX01W5bhcvfK2sjmjAdYaXLRKZ11e5qBCu04fM8ze5gQ1RB0H9Vz8pvjjfoWxJDRifPCLnzZa0CZML6kSmJ/ergVXBZWJERZiJ0Sb91QdIh2MLpdaIeIk5I/AA+nZl640gzKJlrKCM51FfsCehfJJ646jbQSCHC9TkEgV65kfZtNt0fQNFwtHsuJG9ncG5fCHnZQenYDBZ95G8s+2c2L+tYA1ghrcVIKUBLxZxvC3PzPCxdNDXiWt3LkE8TG2AbuNNqr/72MmpfFMWxuDu1xN8UTPoLVzddxfOMhdUNqXH7KLM+iqvNJwHwJgTZSDTtJybu7dS5zHKlAi8yLzX8lsLXLsCQvWCv1J/P7DUZ4V1fT1ZEV4JpYM0hbRbeuLi76++hk0q+A7FhFlSIsG2Egd2d+a2Jljg0lyOCcmfh6hTo/2NlhjeVBggWqGVutwskETAIOVH5CMH5yxWwYSkgXNVjwX/lChkwYAQ==",
+      "thinking": "",
+      "type": "thinking"
+    },
+    {
+      "text": "{\"merchant\":\"aMano\",\"currency\":\"USD\",\"items\":[{\"name\":\"Fiore di Limone\",\"quantity\":1,\"price\":9.0,\"box\":{\"image\":0,\"x0\":136,\"y0\":287,\"x1\":430,\"y1\":303}},{\"name\":\"Margherita Pizza\",\"quantity\":1,\"price\":20.0,\"box\":{\"image\":0,\"x0\":135,\"y0\":301,\"x1\":430,\"y1\":317}},{\"name\":\"Meatballs\",\"quantity\":1,\"price\":17.0,\"box\":{\"image\":0,\"x0\":134,\"y0\":315,\"x1\":430,\"y1\":331}},{\"name\":\"Tuscan Kale Salad\",\"quantity\":1,\"price\":17.0,\"box\":{\"image\":0,\"x0\":132,\"y0\":328,\"x1\":430,\"y1\":345}},{\"name\":\"Tagliatelle alla Bolognese\",\"quantity\":2,\"price\":54.0,\"box\":{\"image\":0,\"x0\":130,\"y0\":342,\"x1\":430,\"y1\":358}},{\"name\":\"Rigatoni\",\"quantity\":1,\"price\":25.0,\"box\":{\"image\":0,\"x0\":129,\"y0\":356,\"x1\":430,\"y1\":372}},{\"name\":\"Glass of House Red\",\"quantity\":1,\"price\":12.0,\"box\":{\"image\":0,\"x0\":127,\"y0\":369,\"x1\":430,\"y1\":386}},{\"name\":\"Glass of Aglianico Bozzovich Nero\",\"quantity\":1,\"price\":16.0,\"box\":{\"image\":0,\"x0\":125,\"y0\":383,\"x1\":430,\"y1\":412}},{\"name\":\"Glass of Tiare Sauvignon\",\"quantity\":1,\"price\":15.0,\"box\":{\"image\":0,\"x0\":122,\"y0\":410,\"x1\":428,\"y1\":427}},{\"name\":\"Sundae\",\"quantity\":1,\"price\":12.0,\"box\":{\"image\":0,\"x0\":120,\"y0\":424,\"x1\":428,\"y1\":441}}],\"fees\":[{\"name\":\"Employee Benefits (5.00%)\",\"amount\":9.85,\"box\":{\"image\":0,\"x0\":116,\"y0\":437,\"x1\":427,\"y1\":455}}],\"subtotal\":206.85,\"tax\":17.86,\"tip\":39.4,\"total\":264.11,\"subtotal_box\":{\"image\":0,\"x0\":106,\"y0\":463,\"x1\":425,\"y1\":482},\"total_box\":{\"image\":0,\"x0\":103,\"y0\":510,\"x1\":425,\"y1\":529},\"notes\":\"\"}",
+      "type": "text"
+    }
+  ],
+  "diagnostics": null,
+  "model": "claude-opus-5-5",
+  "role": "assistant",
+  "stop_details": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "type": "message",
+  "usage": {
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 0,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "inference_geo": "global",
+    "input_tokens": 6472,
+    "iterations": [
+      {
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 6472,
+        "model": null,
+        "output_tokens": 1224,
+        "type": "message"
+      }
+    ],
+    "output_tokens": 1224,
+    "output_tokens_details": {
+      "thinking_tokens": 397
+    },
+    "service_tier": "standard",
+    "speed": "standard"
+  }
+}

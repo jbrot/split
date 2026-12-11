@@ -1,0 +1,28 @@
+{
+  "description": "a Mano, San Francisco. Two copies in one photo (itemized check + signed card slip), a 5% surcharge listed among the items, a tip on the slip, one item whose price wraps onto a second line.",
+  "merchant_contains": "mano",
+  "currency": "USD",
+  "items": [
+    { "name": "Fiore di Limone", "quantity": 1, "price": 9.00 },
+    { "name": "Margherita Pizza", "quantity": 1, "price": 20.00 },
+    { "name": "Meatballs", "quantity": 1, "price": 17.00 },
+    { "name": "Tuscan Kale Salad", "quantity": 1, "price": 17.00 },
+    { "name": "Tagliatelle alla Bolognese", "quantity": 2, "price": 54.00 },
+    { "name": "Rigatoni", "quantity": 1, "price": 25.00 },
+    { "name": "Glass of House Red", "quantity": 1, "price": 12.00 },
+    { "name": "Glass of Aglianico Bozzovich Nero", "quantity": 1, "price": 16.00 },
+    { "name": "Glass of Tiare Sauvignon", "quantity": 1, "price": 15.00 },
+    { "name": "Sundae", "quantity": 1, "price": 12.00 }
+  ],
+  "fees": [
+    { "name_contains": "employee benefits", "amount": 9.85 }
+  ],
+  "subtotal": 206.85,
+  "tax": 17.86,
+  "tip": 39.40,
+  "total": 264.11,
+  "boxes": {
+    "required": ["items", "fees", "subtotal", "total"],
+    "items_in_receipt_order": true
+  }
+}

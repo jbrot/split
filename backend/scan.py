@@ -183,6 +183,6 @@ def scan(client: anthropic.Anthropic, request: dict) -> dict:
     u = response.usage
     log.info(
         "scan ok: %d items, model=%s, tokens in=%s out=%s, request_id=%s",
-        len(result.get("items", [])), response.model, u.input_tokens, u.output_tokens, response._request_id,
+        len(result.get("items", [])), response.model, u.input_tokens, u.output_tokens, getattr(response, "_request_id", None),
     )
     return result
