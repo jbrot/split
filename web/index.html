@@ -241,11 +241,17 @@ input.inline-num { width: 120px; text-align: right; height: 40px; }
 dialog.sheet {
   border: 0; padding: 0; margin: auto auto 0; width: 100%; max-width: 640px;
   max-height: 88dvh; border-radius: 20px 20px 0 0; background: var(--surface); color: var(--text);
+  overflow-y: auto; overscroll-behavior: contain;
 }
+dialog.sheet[open] { animation: sheet-up .22s cubic-bezier(.2,.8,.2,1); }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+/* While a sheet is open the page behind it must not scroll. */
+html.sheet-open, html.sheet-open body { overflow: hidden; }
 dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
 @media (min-width: 700px) { dialog.sheet { margin: auto; border-radius: 20px; } }
 .sheet-body { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); display: grid; gap: 14px; }
-.sheet-grip { width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 8px auto 0; }
+.sheet-grip { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 8px auto 0; }
+.sheet-grip:focus { outline: none; }
 .sheet h3 { margin: 0; font-size: 18px; }
 .fieldset { display: grid; gap: 6px; }
 .fieldset label { font-size: 13px; color: var(--muted); font-weight: 600; }

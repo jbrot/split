@@ -549,7 +549,7 @@ function openItemSheet(id, isNew = false) {
     oninput: (e) => { item.qty = e.target.value; commit(); } });
 
   dlg.replaceChildren(
-    h("div", { class: "sheet-grip" }),
+    h("div", { class: "sheet-grip", tabIndex: -1, autofocus: true }),
     h("form", { method: "dialog", class: "sheet-body" },
       h("h3", {}, isNew ? "New item" : "Edit item"),
       cropEl(item.box),
@@ -571,7 +571,7 @@ function openItemSheet(id, isNew = false) {
     // drop untouched new rows
     if (isNew && !item.name && !isFinite(num(item.price))) { bill.items = bill.items.filter((i) => i.id !== item.id); save(); render(); }
   };
-  dlg.showModal();
+  showSheet(dlg);
   if (isNew) nameInput.focus();
 }
 
@@ -800,7 +800,7 @@ function applyScan(data, parts) {
 function openSettings() {
   const dlg = $("#settingsSheet");
   dlg.replaceChildren(
-    h("div", { class: "sheet-grip" }),
+    h("div", { class: "sheet-grip", tabIndex: -1, autofocus: true }),
     h("form", { method: "dialog", class: "sheet-body" },
       h("h3", {}, "Settings"),
       h("div", { class: "fieldset" },
@@ -813,7 +813,7 @@ function openSettings() {
           recent = []; store.set(RECENT_KEY, recent); render();
         } }, "Clear name history")),
       h("button", { class: "btn primary", value: "done" }, "Done")));
-  dlg.showModal();
+  showSheet(dlg);
 }
 
 // ---------- wiring ----------
@@ -838,8 +838,67 @@ $("#paid").addEventListener("input", (e) => { bill.paid = e.target.value; save()
 $("#paidCur").addEventListener("input", (e) => { bill.paidCurrency = e.target.value.toUpperCase(); save(); renderResults(); });
 $("#barBtn").addEventListener("click", () => $("#results").scrollIntoView({ behavior: "smooth" }));
 
-// Tap the backdrop to close sheets.
-document.querySelectorAll("dialog.sheet").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
+// ---------- bottom sheets ----------
+function showSheet(dlg) {
+  dlg.style.transform = dlg.style.transition = "";
+  document.documentElement.classList.add("sheet-open");
+  dlg.showModal(); // focuses the grip (autofocus), so no keyboard until a field is tapped
+  dlg.scrollTop = 0;
+}
+
+// Drag a sheet down to dismiss it (only when its content is scrolled to the top, so it can
+// still scroll normally). The sheet follows the finger and closes past a threshold or on a flick.
+function enableSwipeToDismiss(dlg) {
+  let st = null;
+  dlg.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) { st = null; return; }
+    const t = e.touches[0];
+    st = { x: t.clientX, y: t.clientY, dragging: false, atTop: dlg.scrollTop <= 0, last: [{ y: t.clientY, t: e.timeStamp }] };
+  }, { passive: true });
+  dlg.addEventListener("touchmove", (e) => {
+    if (!st) return;
+    const t = e.touches[0], dx = t.clientX - st.x, dy = t.clientY - st.y;
+    if (!st.dragging) {
+      if (st.atTop && dy > 6 && dy > Math.abs(dx)) {
+        st.dragging = true;
+        st.y = t.clientY; // start following from here so the sheet doesn't jump
+        dlg.style.transition = "none";
+        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+      } else if (Math.abs(dx) > 6 || Math.abs(dy) > 6) { st = null; return; }
+      else return;
+    }
+    e.preventDefault(); // don't scroll anything while dragging the sheet
+    dlg.style.transform = `translateY(${Math.max(0, t.clientY - st.y)}px)`;
+    st.last.push({ y: t.clientY, t: e.timeStamp });
+    if (st.last.length > 5) st.last.shift();
+  }, { passive: false });
+  const end = (e) => {
+    if (!st) return;
+    const s = st; st = null;
+    if (!s.dragging) return;
+    const y = e.changedTouches[0]?.clientY ?? s.y;
+    const dy = y - s.y;
+    const first = s.last[0], v = (y - first.y) / Math.max(1, e.timeStamp - first.t); // px/ms
+    dlg.style.transition = "transform .2s ease-out";
+    if (e.type !== "touchcancel" && (dy > Math.min(140, dlg.offsetHeight * 0.3) || (v > 0.5 && dy > 20))) {
+      dlg.style.transform = "translateY(100%)";
+      setTimeout(() => dlg.close(), 190);
+    } else {
+      dlg.style.transform = "";
+    }
+  };
+  dlg.addEventListener("touchend", end);
+  dlg.addEventListener("touchcancel", end);
+}
+
+document.querySelectorAll("dialog.sheet").forEach((d) => {
+  d.addEventListener("click", (e) => { if (e.target === d) d.close(); }); // tap the backdrop to close
+  d.addEventListener("close", () => {
+    d.style.transform = d.style.transition = "";
+    if (!document.querySelector("dialog[open]")) document.documentElement.classList.remove("sheet-open");
+  });
+  enableSwipeToDismiss(d);
+});
 
 $("#paid").value = bill.paid || "";
 $("#paidCur").value = bill.paidCurrency || "";
