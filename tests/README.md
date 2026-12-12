@@ -22,12 +22,17 @@ Off NixOS, run `.venv/bin/playwright install webkit chromium` instead of using t
   values, the request sent to Claude is built correctly, bad uploads are rejected before
   calling Claude, and refusals, truncated or garbled responses, and API errors turn into clear
   messages.
+- `test_lambda.py`: `backend/lambda_handler.py`, the production endpoint. Google sign-in tokens
+  (signed with a test key) are checked for signature, app, issuer, expiry and allowed email
+  before anything else runs, bad uploads don't use up a daily scan, and the per-person and
+  overall daily limits. Claude, Google and DynamoDB are replaced; no AWS calls.
 - `test_ui.py`: the real app in emulated phones. WebKit (Safari's engine) runs as an iPhone 15
   and Chromium as a Pixel 7. Each test uploads the case's photo through the app's file input. The
   app downsizes it and posts it to a local server that replays the saved response. Covered:
   scanned values, the split math (checked against an independent implementation), swipe-to-receipt
   lining up the right line for items and bill rows, edit sheets, moving items and fees, renaming,
-  reload persistence, and starting a new receipt. Any request to anywhere other than the local
+  reload persistence, starting a new receipt, Google sign-in before the first scan (with a fake
+  Google library), and shrinking large photos to fit the upload limit. Any request to anywhere other than the local
   test server fails the test.
 
 The swipe-down-to-dismiss test is skipped on WebKit because WebKit won't let a page create touch

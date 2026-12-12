@@ -1,5 +1,7 @@
-// Deployment config. For local development the dev server handles api/scan.
-// When hosting on S3, set scanEndpoint to the scan Lambda's URL.
+// Deployment config. deploy.sh replaces this file in the hosted copy.
+//   scanEndpoint:   where receipts are sent. Locally, the dev server's api/scan.
+//   googleClientId: when set, scanning asks for Google sign-in. Empty locally.
 window.SPLIT_CONFIG = {
   scanEndpoint: "api/scan",
+  googleClientId: "",
 };

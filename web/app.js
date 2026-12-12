@@ -2,10 +2,14 @@
 
 // Where receipts are sent for reading. Override in config.js (e.g. a Lambda URL when hosted on S3).
 const SCAN_ENDPOINT = window.SPLIT_CONFIG?.scanEndpoint || "api/scan";
+// When set (the hosted app), scanning needs Google sign-in. The local dev server doesn't.
+const GOOGLE_CLIENT_ID = window.SPLIT_CONFIG?.googleClientId || "";
+const GIS_URL = "https://accounts.google.com/gsi/client";
 const HEIC_URL = "https://cdn.jsdelivr.net/npm/heic-to@1.6.7/+esm";
 const STORE_KEY = "split.bill.v1";
 const RECENT_KEY = "split.recent.v1";
 const IMAGES_KEY = "split.images.v1";
+const AUTH_KEY = "split.auth.v1";
 const PALETTE_SIZE = 8;
 
 // ---------- storage ----------
@@ -30,6 +34,9 @@ function blankBill(people = []) {
 let bill = Object.assign(blankBill(), store.get(STORE_KEY, {}));
 bill.fees = (bill.fees || []).map((f) => (f.id ? f : { ...f, id: uid() }));
 let recent = store.get(RECENT_KEY, []);
+
+// Google sign-in: { token, email, exp }. The ID token goes with each scan; it lasts an hour.
+let auth = store.get(AUTH_KEY, null);
 const save = () => store.set(STORE_KEY, bill);
 
 // Receipt photos from the last scan, used to show each item's line of the receipt.
@@ -788,8 +795,10 @@ function renderNotes() {
 // ---------- scanning ----------
 // Phone photos are huge; downscale on-device so uploads are fast on cellular and fit request limits.
 const MAX_EDGE = 2400, MAX_PIXELS = 3_000_000;
+// The hosted scan endpoint (a Lambda function URL) rejects request bodies over 6 MB.
+const MAX_UPLOAD = 5_500_000;
 
-async function fileToPart(file) {
+async function fileToPart(file, maxPixels = MAX_PIXELS) {
   if (file.type === "application/pdf") return { media_type: "application/pdf", data: await toBase64(file) };
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
@@ -807,7 +816,7 @@ async function fileToPart(file) {
     }
   }
   let scale = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
-  scale = Math.min(scale, Math.sqrt(MAX_PIXELS / (bmp.width * bmp.height)));
+  scale = Math.min(scale, Math.sqrt(maxPixels / (bmp.width * bmp.height)));
   const w = Math.round(bmp.width * scale), hgt = Math.round(bmp.height * scale);
   const canvas = document.createElement("canvas");
   canvas.width = w; canvas.height = hgt;
@@ -834,6 +843,15 @@ async function onScanInput(e) {
   if (!files.length) return;
   if (bill.items.length && !confirm("Replace the current items with this receipt?")) return;
 
+  let token = "";
+  if (GOOGLE_CLIENT_ID) {
+    try { token = signedIn() ? auth.token : await signIn(); }
+    catch (err) {
+      if (err.name !== "AbortError") alert(err.message);
+      return;
+    }
+  }
+
   const overlay = $("#scanning"), preview = $("#scanPreview");
   const firstImage = files.find((f) => /^image\/(jpeg|png|gif|webp)$/.test(f.type));
   if (firstImage) { preview.src = URL.createObjectURL(firstImage); preview.hidden = false; } else preview.hidden = true;
@@ -841,13 +859,23 @@ async function onScanInput(e) {
   scanAbort = new AbortController();
 
   try {
-    const parts = await Promise.all(files.map(fileToPart));
+    // Several photos can add up to more than the endpoint accepts; shrink them until they fit.
+    let parts, body, pixels = MAX_PIXELS;
+    for (let attempt = 0; ; attempt++) {
+      parts = await Promise.all(files.map((f) => fileToPart(f, pixels)));
+      body = JSON.stringify({ files: parts.map(({ media_type, data }) => ({ media_type, data })) });
+      if (body.length <= MAX_UPLOAD) break;
+      if (attempt === 2 || !parts.some((p) => p.w)) throw new Error("Those files are too large to send together. Try fewer photos or a smaller PDF.");
+      pixels = Math.floor(pixels * (MAX_UPLOAD / body.length) * 0.9);
+    }
     let res;
     try {
+      const headers = { "Content-Type": "application/json" };
+      if (token) headers.Authorization = `Bearer ${token}`;
       res = await fetch(SCAN_ENDPOINT, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files: parts.map(({ media_type, data }) => ({ media_type, data })) }),
+        headers,
+        body,
         signal: scanAbort.signal,
       });
     } catch (err) {
@@ -855,6 +883,7 @@ async function onScanInput(e) {
       throw new Error("Couldn't reach the scan server. Check your connection.");
     }
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) setAuth(null);  // sign in again next time
     if (!res.ok) throw new Error(data.error || `Scan failed (${res.status}).`);
     applyScan(data, parts);
   } catch (err) {
@@ -898,6 +927,67 @@ function applyScan(data, parts) {
   if (!bill.people.length) $("#personInput").focus();
 }
 
+// ---------- Google sign-in ----------
+function setAuth(token) {
+  if (!token) { auth = null; store.del(AUTH_KEY); return; }
+  const b64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  const claims = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")));
+  auth = { token, email: claims.email || "", exp: claims.exp || 0 };
+  store.set(AUTH_KEY, auth);
+}
+
+// Valid for at least a few more minutes (a scan can take a while).
+const signedIn = () => !!auth && auth.exp * 1000 > Date.now() + 5 * 60_000;
+
+let gis, onCredential;
+function loadGoogle() {
+  gis ??= new Promise((resolve, reject) => {
+    const s = h("script", { src: GIS_URL, async: true });
+    s.onload = () => {
+      const id = window.google.accounts.id;
+      id.initialize({ client_id: GOOGLE_CLIENT_ID, auto_select: true, callback: (r) => onCredential?.(r.credential) });
+      resolve(id);
+    };
+    s.onerror = () => { gis = null; s.remove(); reject(new Error("Couldn't load Google sign-in. Check your connection.")); };
+    document.head.append(s);
+  });
+  return gis;
+}
+
+// Shows the sign-in sheet; resolves with an ID token, or rejects (AbortError) if dismissed.
+async function signIn() {
+  const id = await loadGoogle();
+  const dlg = $("#signInSheet");
+  return new Promise((resolve, reject) => {
+    const button = h("div", { class: "gsi-button" });
+    onCredential = (token) => {
+      setAuth(token);
+      onCredential = null;
+      resolve(token);
+      dlg.close();
+    };
+    dlg.onclose = () => {
+      if (onCredential) { onCredential = null; reject(new DOMException("Sign-in cancelled", "AbortError")); }
+    };
+    dlg.replaceChildren(
+      h("div", { class: "sheet-grip", tabIndex: -1, autofocus: true }),
+      h("form", { method: "dialog", class: "sheet-body" },
+        h("h3", {}, "Sign in to scan"),
+        h("p", { class: "hint" }, "Scanning reads the receipt with Claude, so it's open to people Split's owner "
+          + "has added. You only need to do this once on this device. Splitting by hand works without signing in."),
+        button,
+        h("button", { class: "btn", value: "cancel" }, "Not now")));
+    showSheet(dlg);
+    id.renderButton(button, { theme: "outline", size: "large", shape: "pill", text: "continue_with",
+      width: Math.min(360, button.clientWidth || 300) });
+  });
+}
+
+async function signOut() {
+  setAuth(null);
+  try { (await loadGoogle()).disableAutoSelect(); } catch {}
+}
+
 // ---------- settings ----------
 function openSettings() {
   const dlg = $("#settingsSheet");
@@ -909,6 +999,11 @@ function openSettings() {
         h("label", {}, "Receipt currency"),
         h("input", { class: "field", value: bill.currency, maxlength: 3, placeholder: "e.g. USD", autocapitalize: "characters",
           oninput: (e) => { bill.currency = e.target.value.toUpperCase(); save(); render(); } })),
+      !!GOOGLE_CLIENT_ID && auth ? h("div", { class: "fieldset" },
+        h("label", {}, "Scanning"),
+        h("div", { class: "signed-in" },
+          h("span", {}, `Signed in as ${auth.email}`),
+          h("button", { type: "button", class: "btn", onclick: async () => { await signOut(); openSettings(); } }, "Sign out"))) : null,
       h("div", { class: "sheet-actions" },
         h("button", { type: "button", class: "btn danger", onclick: () => {
           if (!confirm("Forget saved people suggestions?")) return;

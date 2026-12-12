@@ -1,0 +1,21 @@
+# Copy to prod.tfvars (gitignored), fill in, and run ./deploy.sh infra/prod.tfvars.
+domain_name     = "split.example.com"
+route53_zone_id = "Z0123456789ABCDEFGHIJ"
+aws_region      = "us-west-2"
+
+# From the Claude Console. ./deploy.sh --wif infra/prod.tfvars prints the steps.
+anthropic_federation_rule_id = "fdrl_..."
+anthropic_organization_id    = "00000000-0000-0000-0000-000000000000"
+# anthropic_service_account_id = "svac_..."
+# anthropic_workspace_id       = "wrkspc_..."
+
+# Google sign-in (see README), and who may scan.
+google_client_id = "1234567890-abc.apps.googleusercontent.com"
+allowed_emails   = ["you@gmail.com", "friend@gmail.com"]
+
+# Limits and billing alert.
+# daily_scan_limit          = 50
+# daily_scan_limit_per_user = 15
+# max_concurrent_scans      = 3
+# budget_alert_email        = "you@example.com"
+# monthly_budget_usd        = 10

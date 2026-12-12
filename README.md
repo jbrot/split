@@ -18,10 +18,13 @@ The current bill and recent names are saved in the browser, so reloading the pag
 web/              static site (deploy this to S3)
   config.js       scanEndpoint: where receipts are sent for reading
 backend/
-  scan.py         receipt → JSON via Claude (shared by the dev server and the future Lambda)
-  dev_server.py   local server: serves web/ and POST /api/scan
+  scan.py             receipt → JSON via Claude (shared by the dev server and the Lambda)
+  dev_server.py       local server: serves web/ and POST /api/scan
+  lambda_handler.py   production scan endpoint (Lambda function URL)
+infra/            Terraform for AWS, and the Lambda package build
+deploy.sh         build + terraform apply + upload the site
 tests/            pytest + Playwright; receipt cases with saved Claude responses
-flake.nix         dev shell for the browser tests on NixOS
+flake.nix         dev shells: browser tests on NixOS (default) and deploying (.#deploy)
 ```
 
 The browser downsizes photos (and converts HEIC) before uploading. The Anthropic API key only
@@ -52,7 +55,47 @@ The tests never call the Anthropic API. They replay Claude's saved responses to 
 receipts in `tests/cases/`. To re-record those after changing the prompt or schema, run
 `.venv/bin/python tests/regenerate.py`. See [tests/README.md](tests/README.md).
 
-## Deploying (planned)
+## Deploying
 
-`web/` goes to S3 + CloudFront; `backend/scan.py` runs behind a Lambda function URL. Point
-`web/config.js` at the Lambda URL.
+Everything runs in your AWS account:
+
+- **Site:** `web/` in a private S3 bucket behind CloudFront, at `domain_name` (Route 53 + ACM).
+- **Scanning:** `backend/lambda_handler.py` as a Lambda with a public function URL. The browser
+  calls it directly, because CloudFront's origin timeout is shorter than a slow scan.
+- **No Anthropic API key anywhere:** the Lambda signs in with
+  [Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/wif-providers/aws).
+  AWS STS gives the Lambda's IAM role a short-lived OIDC token, and Anthropic exchanges it for an
+  access token under a federation rule that trusts that role.
+- **Who can scan:** people on `allowed_emails`. The first time someone scans, the app asks them to
+  sign in with Google (once per device); the Lambda checks Google's signature on the token and
+  the email. Splitting by hand needs no sign-in.
+- **Limits**, so nobody can run up a bill:
+  - daily scan limits per person (default 15) and for everyone together (default 50, about 3¢ a
+    scan), counted in DynamoDB;
+  - reserved concurrency (default 3 scans at once), which also caps what a flood of junk
+    requests can cost (they're rejected in milliseconds, before reaching Claude);
+  - an optional AWS budget alert email (`budget_alert_email`);
+  - the Anthropic workspace's monthly spend limit as the hard ceiling.
+
+Running costs are effectively zero beyond Claude itself: Lambda and DynamoDB use stay inside AWS's
+free tier, and S3 + CloudFront for a small static site is pennies a month.
+
+### First time
+
+1. `cp infra/prod.tfvars.example infra/prod.tfvars` and set `domain_name` and `route53_zone_id`.
+2. **Anthropic:** `./deploy.sh --wif infra/prod.tfvars` turns on AWS outbound identity federation
+   (an account setting) and prints what to enter in the Claude Console. Put the IDs the Console
+   gives you in `prod.tfvars`. Give the workspace a monthly spend limit.
+3. **Google:** in the [Google Cloud Console](https://console.cloud.google.com/), in any project:
+   - *Google Auth Platform → Branding:* app name "Split"; *Audience:* External, then **Publish app**
+     (only the basic email scope is used, so Google doesn't need to review it).
+   - *Clients → Create client:* type **Web application**, authorized JavaScript origin
+     `https://<domain_name>`. No redirect URI is needed.
+   - Put the client ID in `google_client_id`, and the Google accounts allowed to scan in
+     `allowed_emails`.
+4. `./deploy.sh infra/prod.tfvars`
+
+After that, the same command redeploys everything, including after changing `allowed_emails`. It
+needs AWS credentials (for example `aws configure` or `AWS_PROFILE`), and runs itself in the
+flake's `.#deploy` dev shell, which has Terraform, the AWS CLI and Python. Terraform state is
+kept locally in `infra/` (gitignored).

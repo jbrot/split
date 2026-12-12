@@ -219,6 +219,9 @@ button.row { width: 100%; border: 0; background: transparent; padding: 0; text-a
 .paid-input input.amount { flex: 1; font-size: 22px; height: 52px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .paid-input input.cur { width: 76px; height: 52px; text-align: center; text-transform: uppercase; }
 .hint { font-size: 13px; color: var(--muted); margin: 0; }
+.gsi-button { display:flex; justify-content:center; min-height:44px; margin:18px 0 6px; }
+.signed-in { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.signed-in span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tips { display: flex; gap: 6px; align-items: center; }
 .tips .hint { margin-right: 4px; white-space: nowrap; }
 .tips .btn { flex: 1; min-width: 0; padding: 0 6px; }
@@ -370,6 +373,7 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
 
 <dialog class="sheet" id="itemSheet"></dialog>
 <dialog class="sheet" id="settingsSheet"></dialog>
+<dialog class="sheet" id="signInSheet"></dialog>
 
 <div class="overlay" id="scanning" hidden>
   <div>

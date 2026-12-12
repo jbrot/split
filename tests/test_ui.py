@@ -4,6 +4,7 @@ Each test uploads a case's redacted receipt through the app's file input; the ap
 posts it to the local test server, which replays the case's saved Claude response.
 """
 
+import base64
 import math
 import re
 
@@ -382,3 +383,105 @@ def test_new_receipt_clears_everything(page, case):
     expect(page.locator("#itemsCount button")).to_have_count(0)
     assert page.evaluate("localStorage.getItem('split.images.v1')") in (None, "[]")
     expect(page.locator("#recent")).to_contain_text("Ann")  # still offered as a suggestion
+
+
+# ---------- hosted scan endpoint ----------
+
+# Stands in for Google's sign-in library (accounts.google.com/gsi/client): its button signs in
+# straight away with a made-up ID token for friend@example.com.
+FAKE_GIS = """
+window.google = { accounts: { id: {
+  initialize(cfg) { window.__gis = cfg; },
+  renderButton(el) {
+    const b = document.createElement("button");
+    b.type = "button"; b.id = "fakeGoogle"; b.textContent = "Continue with Google";
+    const enc = (o) => btoa(JSON.stringify(o)).replace(/=+$/, "");
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    b.onclick = () => window.__gis.callback({ credential:
+      enc({ alg: "RS256" }) + "." + enc({ email: "friend@example.com", exp }) + ".sig" });
+    el.append(b);
+  },
+  disableAutoSelect() { window.__signedOut = true; },
+} } };
+"""
+
+
+def with_google_sign_in(page):
+    page.route("**/config.js", lambda r: r.fulfill(content_type="text/javascript", body=(
+        'window.SPLIT_CONFIG = { scanEndpoint: "api/scan", googleClientId: "test.apps.googleusercontent.com" };')))
+    page.route("https://accounts.google.com/gsi/client", lambda r: r.fulfill(
+        content_type="text/javascript", body=FAKE_GIS))
+
+
+def test_google_sign_in_before_first_scan(page, case):
+    with_google_sign_in(page)
+    sent = []
+    page.on("request", lambda r: sent.append(r.headers.get("authorization")) if r.url.endswith("/api/scan") else None)
+    page.goto("/")
+    files = [str(p) for p in case.images]
+
+    # Dismissing the sign-in sheet cancels the scan.
+    page.set_input_files("header .scan-input", files)
+    sheet = page.locator("#signInSheet")
+    expect(sheet).to_be_visible()
+    sheet.get_by_role("button", name="Not now").click()
+    expect(sheet).to_be_hidden()
+    assert sent == []
+
+    page.set_input_files("header .scan-input", files)
+    sheet.locator("#fakeGoogle").click()
+    expect(page.locator(".item")).to_have_count(len(case.expected["items"]), timeout=20_000)
+    assert len(sent) == 1 and sent[0].startswith("Bearer ")
+
+    # Remembered across reloads: no sign-in the second time.
+    page.reload()
+    with page.expect_response(lambda r: r.url.endswith("/api/scan"), timeout=20_000):
+        page.set_input_files("header .scan-input", files)
+    expect(sheet).to_be_hidden()
+    assert sent[-1] == sent[0]
+
+    page.locator("#settingsBtn").click()
+    settings = page.locator("#settingsSheet")
+    expect(settings).to_contain_text("Signed in as friend@example.com")
+    settings.get_by_role("button", name="Sign out").click()
+    expect(settings).not_to_contain_text("Signed in")
+    settings.locator("button.btn.primary").click()
+    page.set_input_files("header .scan-input", files)
+    expect(sheet).to_be_visible()
+
+
+def test_no_sign_in_without_a_client_id(page, case):
+    scan(page, case)  # the dev config: scanning works without signing in
+    expect(page.locator("#signInSheet")).to_be_hidden()
+
+
+def test_large_photos_are_shrunk_to_fit_the_upload_limit(page, server, tmp_path):
+    page.goto("/")
+    # Six 3 MP photos of random noise (which barely compresses): several times 6 MB as uploaded.
+    photos = page.evaluate("""async () => {
+        const out = [];
+        for (let i = 0; i < 6; i++) {
+            const c = document.createElement("canvas"); c.width = 2000; c.height = 1500;
+            const ctx = c.getContext("2d"), img = ctx.createImageData(2000, 1500);
+            const px = new Uint32Array(img.data.buffer);
+            for (let j = 0; j < px.length; j++) px[j] = (Math.random() * 0xffffffff) | 0xff000000;
+            ctx.putImageData(img, 0, 0);
+            const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.95));
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            let s = ""; for (let k = 0; k < buf.length; k += 0x8000) s += String.fromCharCode(...buf.subarray(k, k + 0x8000));
+            out.push(btoa(s));
+        }
+        return out;
+    }""")
+    before = len(server.client.requests)
+    paths = []
+    for i, b in enumerate(photos):
+        paths.append(tmp_path / f"p{i}.jpg")
+        paths[-1].write_bytes(base64.b64decode(b))
+    with page.expect_response(lambda r: r.url.endswith("/api/scan"), timeout=60_000):
+        page.set_input_files("header .scan-input", [str(p) for p in paths])
+    assert len(server.client.requests) == before + 1
+    files = server.client.requests[-1]["messages"][0]["content"]
+    images = [b for b in files if b["type"] == "image"]
+    assert len(images) == 6
+    assert sum(len(b["source"]["data"]) for b in images) <= 5_500_000

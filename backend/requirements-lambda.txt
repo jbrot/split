@@ -1,0 +1,7 @@
+# The scan Lambda's packages (built by infra/build_lambda.py).
+-r requirements.txt
+# Lambda's built-in boto3 can lag behind; STS GetWebIdentityToken needs a recent one.
+boto3==1.44.23
+# Verifying Google sign-in tokens.
+pyjwt==2.15.1
+cryptography==51.0.1
