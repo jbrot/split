@@ -5,7 +5,8 @@ const SCAN_ENDPOINT = window.SPLIT_CONFIG?.scanEndpoint || "api/scan";
 // When set (the hosted app), scanning needs Google sign-in. The local dev server doesn't.
 const GOOGLE_CLIENT_ID = window.SPLIT_CONFIG?.googleClientId || "";
 const GIS_URL = "https://accounts.google.com/gsi/client";
-const HEIC_URL = "https://cdn.jsdelivr.net/npm/heic-to@1.6.7/+esm";
+// HEIC decoder for browsers that can't open iPhone photos natively; loaded only when needed.
+const HEIC_URL = "./vendor/heic-to-1.6.7/heic-to.js";
 const STORE_KEY = "split.bill.v1";
 const RECENT_KEY = "split.recent.v1";
 const IMAGES_KEY = "split.images.v1";

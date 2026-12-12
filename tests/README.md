@@ -32,8 +32,10 @@ Off NixOS, run `.venv/bin/playwright install webkit chromium` instead of using t
   scanned values, the split math (checked against an independent implementation), swipe-to-receipt
   lining up the right line for items and bill rows, edit sheets, moving items and fees, renaming,
   reload persistence, starting a new receipt, Google sign-in before the first scan (with a fake
-  Google library), and shrinking large photos to fit the upload limit. Any request to anywhere other than the local
-  test server fails the test.
+  Google library), converting a HEIC photo with the bundled converter, and shrinking large photos
+  to fit the upload limit. The test server sends the production Content-Security-Policy
+  (`infra/csp.txt`), and anything it blocks fails the test, as does any request to anywhere other
+  than the local test server.
 
 The swipe-down-to-dismiss test is skipped on WebKit because WebKit won't let a page create touch
 events from a script. It runs on Chromium.

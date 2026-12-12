@@ -20,6 +20,16 @@ from scan import ScanError, scan
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 MAX_BODY = 20 * 1024 * 1024
+CSP_FILE = ROOT / "infra" / "csp.txt"
+
+
+def content_security_policy(scan_origin: str = "") -> str:
+    """The site's CSP from infra/csp.txt (the same policy CloudFront sends), as a header value.
+    Locally the scan endpoint is same-origin, which 'self' already covers."""
+    lines = [line.strip() for line in CSP_FILE.read_text().splitlines()]
+    directives = [" ".join(line.replace("${scan_origin}", scan_origin).split())
+                  for line in lines if line and not line.startswith("#")]
+    return "; ".join(directives)
 
 
 def load_dotenv(path: Path) -> None:
@@ -43,6 +53,8 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         # Always serve fresh files while developing.
         self.send_header("Cache-Control", "no-store")
+        # The production CSP, so anything it would block shows up while developing and in tests.
+        self.send_header("Content-Security-Policy", content_security_policy())
         super().end_headers()
 
     def _json(self, status: int, payload: dict) -> None:

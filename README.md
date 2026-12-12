@@ -17,18 +17,20 @@ The current bill and recent names are saved in the browser, so reloading the pag
 ```
 web/              static site (deploy this to S3)
   config.js       scanEndpoint: where receipts are sent for reading
+  vendor/         third-party code served from the site (heic-to, for HEIC photos)
 backend/
   scan.py             receipt → JSON via Claude (shared by the dev server and the Lambda)
   dev_server.py       local server: serves web/ and POST /api/scan
   lambda_handler.py   production scan endpoint (Lambda function URL)
-infra/            Terraform for AWS, and the Lambda package build
+infra/            Terraform for AWS, the Lambda package build, and csp.txt (the site's
+                  Content-Security-Policy)
 deploy.sh         build + terraform apply + upload the site
 tests/            pytest + Playwright; receipt cases with saved Claude responses
 flake.nix         dev shells: browser tests on NixOS (default) and deploying (.#deploy)
 ```
 
-The browser downsizes photos (and converts HEIC) before uploading. The Anthropic API key only
-lives on the server.
+The browser downsizes photos (and converts HEIC) before uploading. Locally the Anthropic API key
+only lives in the dev server's `.env`; the deployed app has no API key at all (see below).
 
 ## Local development
 
@@ -76,6 +78,15 @@ Everything runs in your AWS account:
     requests can cost (they're rejected in milliseconds, before reaching Claude);
   - an optional AWS budget alert email (`budget_alert_email`);
   - the Anthropic workspace's monthly spend limit as the hard ceiling.
+
+- **Browser hardening:** CloudFront sends a strict Content-Security-Policy (`infra/csp.txt`): the
+  page may run only its own scripts and Google's sign-in library, and talk only to itself, the
+  scan Lambda and Google sign-in. All other code it loads is served from the site itself. The dev
+  and test servers send the same policy, and the tests fail if it blocks anything.
+- **Pinned Lambda packages:** the Lambda is built from `backend/requirements-lambda.lock`, which
+  records the exact version and SHA-256 of every package, dependencies included; the build fails
+  on any mismatch. After changing a pin in `requirements-lambda.txt`, run
+  `python3 infra/build_lambda.py --lock` and review the diff.
 
 Running costs are effectively zero beyond Claude itself: Lambda and DynamoDB use stay inside AWS's
 free tier, and S3 + CloudFront for a small static site is pennies a month.

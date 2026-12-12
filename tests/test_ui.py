@@ -7,6 +7,7 @@ posts it to the local test server, which replays the case's saved Claude respons
 import base64
 import math
 import re
+from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect
@@ -485,3 +486,18 @@ def test_large_photos_are_shrunk_to_fit_the_upload_limit(page, server, tmp_path)
     images = [b for b in files if b["type"] == "image"]
     assert len(images) == 6
     assert sum(len(b["source"]["data"]) for b in images) <= 5_500_000
+
+
+def test_heic_photo_is_converted_on_device(page, case, server):
+    """iPhone HEIC photos: browsers that can't decode them use the bundled converter
+    (web/vendor/heic-to-*), which runs in a blob: worker under the site's CSP."""
+    page.goto("/")
+    heic = Path(__file__).parent / "fixtures" / "receipt.heic"
+    before = len(server.client.requests)
+    with page.expect_response(lambda r: r.url.endswith("/api/scan"), timeout=60_000):
+        page.set_input_files("header .scan-input", [str(heic)])
+    expect(page.locator(".item")).to_have_count(len(case.expected["items"]), timeout=20_000)
+    assert len(server.client.requests) == before + 1
+    images = [b for b in server.client.requests[-1]["messages"][0]["content"] if b["type"] == "image"]
+    assert [b["source"]["media_type"] for b in images] == ["image/jpeg"]
+    assert base64.b64decode(images[0]["source"]["data"])[:3] == b"\xff\xd8\xff"  # really a JPEG

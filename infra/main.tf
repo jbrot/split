@@ -91,13 +91,47 @@ resource "aws_cloudfront_origin_access_control" "site" {
   signing_protocol                  = "sigv4"
 }
 
-# AWS-managed policies: cache by path only, and send standard security headers.
+# AWS-managed cache policy: cache by path only.
 data "aws_cloudfront_cache_policy" "optimized" {
   name = "Managed-CachingOptimized"
 }
 
-data "aws_cloudfront_response_headers_policy" "security" {
-  name = "Managed-SecurityHeadersPolicy"
+# Security headers, including the Content-Security-Policy from csp.txt (one directive per line;
+# the dev server and tests send the same policy).
+locals {
+  scan_origin = trimsuffix(aws_lambda_function_url.scan.function_url, "/")
+  csp_lines   = [for l in split("\n", file("${path.module}/csp.txt")) : trimspace(l)]
+  csp = join("; ", [
+    for l in local.csp_lines : join(" ", compact(split(" ", replace(l, "$${scan_origin}", local.scan_origin))))
+    if l != "" && !startswith(l, "#")
+  ])
+}
+
+resource "aws_cloudfront_response_headers_policy" "security" {
+  name = "${var.project}-security-headers"
+
+  security_headers_config {
+    content_security_policy {
+      content_security_policy = local.csp
+      override                = true
+    }
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      include_subdomains         = false
+      override                   = true
+    }
+    content_type_options {
+      override = true
+    }
+    frame_options {
+      frame_option = "DENY"
+      override     = true
+    }
+    referrer_policy {
+      referrer_policy = "strict-origin-when-cross-origin"
+      override        = true
+    }
+  }
 }
 
 resource "aws_cloudfront_distribution" "site" {
@@ -120,7 +154,7 @@ resource "aws_cloudfront_distribution" "site" {
     cached_methods             = ["GET", "HEAD"]
     compress                   = true
     cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id
-    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
   }
 
   restrictions {

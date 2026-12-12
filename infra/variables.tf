@@ -54,6 +54,11 @@ variable "google_client_id" {
 variable "allowed_emails" {
   description = "Google accounts allowed to scan receipts"
   type        = list(string)
+
+  validation {
+    condition     = length(var.allowed_emails) > 0
+    error_message = "List at least one Google account in allowed_emails, or nobody can scan."
+  }
 }
 
 variable "daily_scan_limit" {

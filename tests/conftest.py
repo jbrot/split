@@ -65,8 +65,16 @@ def page(browser, playwright, engine, server):
     context.route("**/*", only_local)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    # The test server sends the production Content-Security-Policy; anything it blocks fails the test.
+    blocked = []
+    context.expose_binding("__cspViolation", lambda _, v: blocked.append(v))
+    context.add_init_script("""document.addEventListener("securitypolicyviolation",
+        (e) => window.__cspViolation(`${e.effectiveDirective} blocked ${e.blockedURI || "inline"}`));""")
+    page.on("console", lambda m: blocked.append(m.text) if "Content Security Policy" in m.text
+            or "Content-Security-Policy" in m.text else None)
     page.on("dialog", lambda d: d.accept())  # confirm() prompts, e.g. "Start a new receipt?"
     yield page
     context.close()
     assert not errors, f"JavaScript errors: {errors}"
     assert not outside, f"requests outside the test server: {outside}"
+    assert not blocked, f"blocked by the Content-Security-Policy: {blocked}"
